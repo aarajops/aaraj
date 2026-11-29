@@ -1431,7 +1431,7 @@ export class OrdersService implements OrdersPathaoPort {
         parseStoredOrderAddress(row.id, row.addressSnapshot),
       ]),
     );
-    const customerOrderCounts = await this.getManagedOrderCustomerCounts(
+    const customerOrderNumbers = await this.getManagedOrderCustomerNumbers(
       pageRows,
       addressesByOrderId,
     );
@@ -1485,7 +1485,7 @@ export class OrdersService implements OrdersPathaoPort {
           reference: row.reference,
           customerName: address.recipientName,
           customerPhone: address.phone,
-          customerOrderCount: customerOrderCounts.get(row.id) ?? 1,
+          customerOrderNumber: customerOrderNumbers.get(row.id) ?? 1,
           deliveryZone: parseDeliveryZone(row.deliverySnapshot),
           items: [
             ...(linesByOrderId.get(row.id) ?? [])
@@ -1836,84 +1836,107 @@ export class OrdersService implements OrdersPathaoPort {
     );
   }
 
-  private async getManagedOrderCustomerCounts(
+  private async getManagedOrderCustomerNumbers(
     records: ManagedOrderListRecord[],
     addressesByOrderId: Map<string, OrderAddress>,
   ): Promise<Map<string, number>> {
-    const accountIds = [
-      ...new Set(
-        records
-          .map((record) => record.customerId)
-          .filter((customerId): customerId is string => customerId !== null),
-      ),
-    ];
-    const guestTokensByOrderId = new Map(
-      records
-        .filter((record) => record.customerId === null)
-        .map((record) => {
-          const address = addressesByOrderId.get(record.id)!;
-          const phone = normalizeAddressPhoneDigits(address.phone);
-          return [record.id, orderAddressSearchToken("phone", phone)] as const;
-        }),
+    const accountRecords = records.filter(
+      (record) => record.customerId !== null,
     );
-    const guestPhoneTokens = [...new Set(guestTokensByOrderId.values())];
+    const guestRecords = records.filter(
+      (record) => record.customerId === null,
+    );
+    const guestTokensByOrderId = new Map(
+      guestRecords.map((record) => {
+        const address = addressesByOrderId.get(record.id)!;
+        const phone = normalizeAddressPhoneDigits(address.phone);
+        return [record.id, orderAddressSearchToken("phone", phone)] as const;
+      }),
+    );
 
-    const [accountCounts, guestCountRows] = await Promise.all([
-      accountIds.length > 0
+    const [accountOrdinalRows, guestOrdinalRows] = await Promise.all([
+      accountRecords.length > 0
         ? this.database.db
-            .select({
-              customerId: customerOrder.customerId,
-              orderCount: count(),
-            })
-            .from(customerOrder)
-            .where(inArray(customerOrder.customerId, accountIds))
-            .groupBy(customerOrder.customerId)
-        : Promise.resolve([]),
-      guestPhoneTokens.length > 0
-        ? this.database.db
-            .execute(
-              sql`
-              with requested_tokens(phone_token) as (
+            .execute(sql`
+              with requested_orders(order_id, customer_id) as (
                 values ${sql.join(
-                  guestPhoneTokens.map((token) => sql`(${token})`),
+                  accountRecords.map(
+                    (record) =>
+                      sql`(${record.id}::uuid, ${record.customerId}::text)`,
+                  ),
                   sql`, `,
                 )}
+              ), requested_customers as (
+                select distinct customer_id from requested_orders
+              ), ranked_orders as materialized (
+                select prior_orders.id,
+                  row_number() over (
+                    partition by prior_orders.customer_id
+                    order by prior_orders.created_at, prior_orders.id
+                  ) as customer_order_number
+                from requested_customers
+                join ${customerOrder} as prior_orders
+                  on prior_orders.customer_id = requested_customers.customer_id
               )
-              select requested_tokens.phone_token,
-                count(*)::int as order_count
-              from requested_tokens
-              join ${customerOrder}
-                on ${customerOrder.addressSearchTokens}
-                  @> ARRAY[requested_tokens.phone_token]::text[]
-              where ${customerOrder.customerId} is null
-              group by requested_tokens.phone_token
-            `,
-            )
+              select requested_orders.order_id, ranked_orders.customer_order_number
+              from requested_orders
+              join ranked_orders on ranked_orders.id = requested_orders.order_id
+            `)
             .then(
               (result) =>
                 result.rows as {
-                  phone_token: string;
-                  order_count: number | string;
+                  order_id: string;
+                  customer_order_number: number | string;
+                }[],
+            )
+        : Promise.resolve([]),
+      guestRecords.length > 0
+        ? this.database.db
+            .execute(sql`
+              with requested_orders(order_id, phone_token) as (
+                values ${sql.join(
+                  guestRecords.map(
+                    (record) =>
+                      sql`(${record.id}::uuid, ${guestTokensByOrderId.get(record.id)!}::text)`,
+                  ),
+                  sql`, `,
+                )}
+              ), requested_tokens as (
+                select distinct phone_token from requested_orders
+              ), ranked_orders as materialized (
+                select prior_orders.id,
+                  row_number() over (
+                    partition by requested_tokens.phone_token
+                    order by prior_orders.created_at, prior_orders.id
+                  ) as customer_order_number
+                from requested_tokens
+                join ${customerOrder} as prior_orders
+                  on prior_orders.customer_id is null
+                  and prior_orders.address_search_tokens
+                    @> ARRAY[requested_tokens.phone_token]::text[]
+              )
+              select requested_orders.order_id, ranked_orders.customer_order_number
+              from requested_orders
+              join ranked_orders on ranked_orders.id = requested_orders.order_id
+            `)
+            .then(
+              (result) =>
+                result.rows as {
+                  order_id: string;
+                  customer_order_number: number | string;
                 }[],
             )
         : Promise.resolve([]),
     ]);
 
-    const accountCountsById = new Map(
-      accountCounts.map((row) => [row.customerId, row.orderCount]),
-    );
-    const guestCountsByPhoneToken = new Map(
-      guestCountRows.map((row) => [row.phone_token, Number(row.order_count)]),
+    const ordinalByOrderId = new Map(
+      [...accountOrdinalRows, ...guestOrdinalRows].map((row) => [
+        row.order_id,
+        Number(row.customer_order_number),
+      ]),
     );
     return new Map(
-      records.map((record) => [
-        record.id,
-        record.customerId
-          ? (accountCountsById.get(record.customerId) ?? 1)
-          : (guestCountsByPhoneToken.get(
-              guestTokensByOrderId.get(record.id)!,
-            ) ?? 1),
-      ]),
+      records.map((record) => [record.id, ordinalByOrderId.get(record.id) ?? 1]),
     );
   }
 

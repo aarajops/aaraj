@@ -2580,9 +2580,9 @@ describe("COD Orders and checkout", () => {
     expect(managedAccountOrders.body.rows).toHaveLength(2);
     expect(
       managedAccountOrders.body.rows.map(
-        (row: { customerOrderCount: number }) => row.customerOrderCount,
+        (row: { customerOrderNumber: number }) => row.customerOrderNumber,
       ),
-    ).toEqual([2, 2]);
+    ).toEqual([2, 1]);
 
     const managedGuestOrders = await request(app.getHttpServer())
       .get(`${API_V1_BASE_PATH}/orders/manage`)
@@ -2592,9 +2592,9 @@ describe("COD Orders and checkout", () => {
     expect(managedGuestOrders.body.rows).toHaveLength(2);
     expect(
       managedGuestOrders.body.rows.map(
-        (row: { customerOrderCount: number }) => row.customerOrderCount,
+        (row: { customerOrderNumber: number }) => row.customerOrderNumber,
       ),
-    ).toEqual([2, 2]);
+    ).toEqual([2, 1]);
 
     const recipientSearch = await request(app.getHttpServer())
       .get(

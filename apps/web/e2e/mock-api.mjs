@@ -100,7 +100,7 @@ const managedOrders = Array.from({ length: managedOrderCount }, (_, index) => {
     reference: `ORD-026-${String(sequence).padStart(5, "0")}`,
     customerName: "E2E Order Customer",
     customerPhone: "+8801712345678",
-    customerOrderCount: managedOrderCount,
+    customerOrderNumber: managedOrderCount - index,
     deliveryZone: ["inside_dhaka", "suburban", "outside_dhaka"][index % 3],
     items: [
       {

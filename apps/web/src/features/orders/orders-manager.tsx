@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Copy, Eye, Printer } from "lucide-react";
 import type { OrderListQuery } from "@aaraj/contracts";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenuItem,
@@ -33,6 +34,22 @@ const deliveryZoneLabels: Record<
   suburban: "Suburban",
   outside_dhaka: "Outside",
 };
+
+function formatCustomerOrderOrdinal(orderNumber: number): string {
+  const lastTwoDigits = orderNumber % 100;
+  const suffix =
+    lastTwoDigits >= 11 && lastTwoDigits <= 13
+      ? "th"
+      : orderNumber % 10 === 1
+        ? "st"
+        : orderNumber % 10 === 2
+          ? "nd"
+          : orderNumber % 10 === 3
+            ? "rd"
+            : "th";
+
+  return `${orderNumber}${suffix}`;
+}
 
 export function OrdersManager({
   initialPage,
@@ -129,10 +146,24 @@ export function OrdersManager({
         ),
       }),
       columnHelper.display({
-        id: "customerOrderCount",
-        header: "Customer orders",
-        meta: { align: "right", numeric: true },
-        cell: ({ row }) => row.original.customerOrderCount,
+        id: "repeat",
+        header: "Repeat",
+        meta: { align: "center" },
+        cell: ({ row }) => {
+          const orderNumber = row.original.customerOrderNumber;
+          const label = formatCustomerOrderOrdinal(orderNumber);
+
+          return orderNumber > 1 ? (
+            <Badge
+              className="border-primary/20 bg-primary/10 text-primary"
+              variant="secondary"
+            >
+              {label}
+            </Badge>
+          ) : (
+            <span className="text-muted-foreground">{label}</span>
+          );
+        },
       }),
       columnHelper.display({
         id: "items",
