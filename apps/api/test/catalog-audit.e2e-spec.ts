@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Test } from "@nestjs/testing";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import request from "supertest";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import {
   CatalogCategoryListSchema,
   CatalogCategoryOptionsSchema,
@@ -1439,7 +1439,8 @@ describe("catalog and security audit", () => {
     const productEvents = await database.db
       .select()
       .from(auditEvent)
-      .where(eq(auditEvent.subjectId, created.body.id));
+      .where(eq(auditEvent.subjectId, created.body.id))
+      .orderBy(asc(auditEvent.occurredAt), asc(auditEvent.id));
     expect(productEvents.map((event) => event.eventType)).toEqual([
       "catalog.product_created",
       "catalog.product_updated",
