@@ -1843,9 +1843,7 @@ export class OrdersService implements OrdersPathaoPort {
     const accountRecords = records.filter(
       (record) => record.customerId !== null,
     );
-    const guestRecords = records.filter(
-      (record) => record.customerId === null,
-    );
+    const guestRecords = records.filter((record) => record.customerId === null);
     const guestTokensByOrderId = new Map(
       guestRecords.map((record) => {
         const address = addressesByOrderId.get(record.id)!;
@@ -1857,7 +1855,8 @@ export class OrdersService implements OrdersPathaoPort {
     const [accountOrdinalRows, guestOrdinalRows] = await Promise.all([
       accountRecords.length > 0
         ? this.database.db
-            .execute(sql`
+            .execute(
+              sql`
               with requested_orders(order_id, customer_id) as (
                 values ${sql.join(
                   accountRecords.map(
@@ -1881,7 +1880,8 @@ export class OrdersService implements OrdersPathaoPort {
               select requested_orders.order_id, ranked_orders.customer_order_number
               from requested_orders
               join ranked_orders on ranked_orders.id = requested_orders.order_id
-            `)
+            `,
+            )
             .then(
               (result) =>
                 result.rows as {
@@ -1892,7 +1892,8 @@ export class OrdersService implements OrdersPathaoPort {
         : Promise.resolve([]),
       guestRecords.length > 0
         ? this.database.db
-            .execute(sql`
+            .execute(
+              sql`
               with requested_orders(order_id, phone_token) as (
                 values ${sql.join(
                   guestRecords.map(
@@ -1918,7 +1919,8 @@ export class OrdersService implements OrdersPathaoPort {
               select requested_orders.order_id, ranked_orders.customer_order_number
               from requested_orders
               join ranked_orders on ranked_orders.id = requested_orders.order_id
-            `)
+            `,
+            )
             .then(
               (result) =>
                 result.rows as {
@@ -1936,7 +1938,10 @@ export class OrdersService implements OrdersPathaoPort {
       ]),
     );
     return new Map(
-      records.map((record) => [record.id, ordinalByOrderId.get(record.id) ?? 1]),
+      records.map((record) => [
+        record.id,
+        ordinalByOrderId.get(record.id) ?? 1,
+      ]),
     );
   }
 
