@@ -1431,10 +1431,11 @@ export class OrdersService implements OrdersPathaoPort {
         parseStoredOrderAddress(row.id, row.addressSnapshot),
       ]),
     );
-    const customerOrderNumbers = await this.getManagedOrderCustomerNumbers(
-      pageRows,
-      addressesByOrderId,
-    );
+    const customerCompletedOrderCounts =
+      await this.getManagedOrderCompletedOrderCounts(
+        pageRows,
+        addressesByOrderId,
+      );
     const pageOrderIds = pageRows.map((row) => row.id);
     const lineRows =
       pageOrderIds.length > 0
@@ -1485,7 +1486,8 @@ export class OrdersService implements OrdersPathaoPort {
           reference: row.reference,
           customerName: address.recipientName,
           customerPhone: address.phone,
-          customerOrderNumber: customerOrderNumbers.get(row.id) ?? 1,
+          customerCompletedOrderCount:
+            customerCompletedOrderCounts.get(row.id) ?? 0,
           deliveryZone: parseDeliveryZone(row.deliverySnapshot),
           items: [
             ...(linesByOrderId.get(row.id) ?? [])
@@ -1836,7 +1838,7 @@ export class OrdersService implements OrdersPathaoPort {
     );
   }
 
-  private async getManagedOrderCustomerNumbers(
+  private async getManagedOrderCompletedOrderCounts(
     records: ManagedOrderListRecord[],
     addressesByOrderId: Map<string, OrderAddress>,
   ): Promise<Map<string, number>> {
@@ -1852,7 +1854,7 @@ export class OrdersService implements OrdersPathaoPort {
       }),
     );
 
-    const [accountOrdinalRows, guestOrdinalRows] = await Promise.all([
+    const [accountCountRows, guestCountRows] = await Promise.all([
       accountRecords.length > 0
         ? this.database.db
             .execute(
@@ -1869,15 +1871,20 @@ export class OrdersService implements OrdersPathaoPort {
                 select distinct customer_id from requested_orders
               ), ranked_orders as materialized (
                 select prior_orders.id,
-                  row_number() over (
+                  count(*) filter (
+                    where prior_orders.status = 'confirmed'
+                      and prior_orders.fulfillment_status = 'delivered'
+                      and prior_orders.collection_status = 'collected'
+                  ) over (
                     partition by prior_orders.customer_id
                     order by prior_orders.created_at, prior_orders.id
-                  ) as customer_order_number
+                    rows between unbounded preceding and current row
+                  ) as customer_completed_order_count
                 from requested_customers
                 join ${customerOrder} as prior_orders
                   on prior_orders.customer_id = requested_customers.customer_id
               )
-              select requested_orders.order_id, ranked_orders.customer_order_number
+              select requested_orders.order_id, ranked_orders.customer_completed_order_count
               from requested_orders
               join ranked_orders on ranked_orders.id = requested_orders.order_id
             `,
@@ -1886,7 +1893,7 @@ export class OrdersService implements OrdersPathaoPort {
               (result) =>
                 result.rows as {
                   order_id: string;
-                  customer_order_number: number | string;
+                  customer_completed_order_count: number | string;
                 }[],
             )
         : Promise.resolve([]),
@@ -1906,17 +1913,22 @@ export class OrdersService implements OrdersPathaoPort {
                 select distinct phone_token from requested_orders
               ), ranked_orders as materialized (
                 select prior_orders.id,
-                  row_number() over (
+                  count(*) filter (
+                    where prior_orders.status = 'confirmed'
+                      and prior_orders.fulfillment_status = 'delivered'
+                      and prior_orders.collection_status = 'collected'
+                  ) over (
                     partition by requested_tokens.phone_token
                     order by prior_orders.created_at, prior_orders.id
-                  ) as customer_order_number
+                    rows between unbounded preceding and current row
+                  ) as customer_completed_order_count
                 from requested_tokens
                 join ${customerOrder} as prior_orders
                   on prior_orders.customer_id is null
                   and prior_orders.address_search_tokens
                     @> ARRAY[requested_tokens.phone_token]::text[]
               )
-              select requested_orders.order_id, ranked_orders.customer_order_number
+              select requested_orders.order_id, ranked_orders.customer_completed_order_count
               from requested_orders
               join ranked_orders on ranked_orders.id = requested_orders.order_id
             `,
@@ -1925,22 +1937,22 @@ export class OrdersService implements OrdersPathaoPort {
               (result) =>
                 result.rows as {
                   order_id: string;
-                  customer_order_number: number | string;
+                  customer_completed_order_count: number | string;
                 }[],
             )
         : Promise.resolve([]),
     ]);
 
-    const ordinalByOrderId = new Map(
-      [...accountOrdinalRows, ...guestOrdinalRows].map((row) => [
+    const completedOrderCountByOrderId = new Map(
+      [...accountCountRows, ...guestCountRows].map((row) => [
         row.order_id,
-        Number(row.customer_order_number),
+        Number(row.customer_completed_order_count),
       ]),
     );
     return new Map(
       records.map((record) => [
         record.id,
-        ordinalByOrderId.get(record.id) ?? 1,
+        completedOrderCountByOrderId.get(record.id) ?? 0,
       ]),
     );
   }

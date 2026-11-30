@@ -92,39 +92,54 @@ const sizeGuides = Array.from({ length: 100 }, (_, index) =>
   ),
 );
 const managedOrderCount = 73;
-const managedOrders = Array.from({ length: managedOrderCount }, (_, index) => {
-  const sequence = index + 1;
-  const status = ["pending", "no_answer", "confirmed", "cancelled"][index % 4];
-  return {
-    id: `00000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`,
-    reference: `ORD-026-${String(sequence).padStart(5, "0")}`,
-    customerName: "E2E Order Customer",
-    customerPhone: "+8801712345678",
-    customerOrderNumber: managedOrderCount - index,
-    deliveryZone: ["inside_dhaka", "suburban", "outside_dhaka"][index % 3],
-    items: [
-      {
-        productName: "E2E Order Item",
-        color: "Black",
-        sizeLabel: "M",
-        quantity: (index % 3) + 1,
-      },
-    ],
-    status,
-    fulfillmentStatus:
-      status === "confirmed"
-        ? "awaiting_dispatch"
-        : status === "cancelled"
-          ? "cancelled"
-          : "not_started",
-    collectionStatus: "uncollected",
-    codAmountDueBdt: 1000 + sequence,
-    deliveryProvider: null,
-    createdAt: new Date(
-      Date.UTC(2026, 9, 1, 12, 0, 0) - index * 60_000,
-    ).toISOString(),
-  };
-});
+const managedOrderRecords = Array.from(
+  { length: managedOrderCount },
+  (_, index) => {
+    const sequence = index + 1;
+    const status = ["pending", "no_answer", "confirmed", "cancelled"][
+      index % 4
+    ];
+    return {
+      id: `00000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`,
+      reference: `ORD-026-${String(sequence).padStart(5, "0")}`,
+      customerName: "E2E Order Customer",
+      customerPhone: "+8801712345678",
+      deliveryZone: ["inside_dhaka", "suburban", "outside_dhaka"][index % 3],
+      items: [
+        {
+          productName: "E2E Order Item",
+          color: "Black",
+          sizeLabel: "M",
+          quantity: (index % 3) + 1,
+        },
+      ],
+      status,
+      fulfillmentStatus:
+        status === "confirmed"
+          ? "delivered"
+          : status === "cancelled"
+            ? "cancelled"
+            : "not_started",
+      collectionStatus: status === "confirmed" ? "collected" : "uncollected",
+      codAmountDueBdt: 1000 + sequence,
+      deliveryProvider: null,
+      createdAt: new Date(
+        Date.UTC(2026, 9, 1, 12, 0, 0) - index * 60_000,
+      ).toISOString(),
+    };
+  },
+);
+const managedOrders = managedOrderRecords.map((order, index) => ({
+  ...order,
+  customerCompletedOrderCount: managedOrderRecords
+    .slice(index)
+    .filter(
+      (candidate) =>
+        candidate.status === "confirmed" &&
+        candidate.fulfillmentStatus === "delivered" &&
+        candidate.collectionStatus === "collected",
+    ).length,
+}));
 const managedUsers = [
   {
     id: "e2e-staff-user",

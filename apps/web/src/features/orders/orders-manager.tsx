@@ -35,22 +35,6 @@ const deliveryZoneLabels: Record<
   outside_dhaka: "Outside",
 };
 
-function formatCustomerOrderOrdinal(orderNumber: number): string {
-  const lastTwoDigits = orderNumber % 100;
-  const suffix =
-    lastTwoDigits >= 11 && lastTwoDigits <= 13
-      ? "th"
-      : orderNumber % 10 === 1
-        ? "st"
-        : orderNumber % 10 === 2
-          ? "nd"
-          : orderNumber % 10 === 3
-            ? "rd"
-            : "th";
-
-  return `${orderNumber}${suffix}`;
-}
-
 export function OrdersManager({
   initialPage,
   query,
@@ -146,22 +130,21 @@ export function OrdersManager({
         ),
       }),
       columnHelper.display({
-        id: "repeat",
-        header: "Repeat",
+        id: "completedOrders",
+        header: "Completed orders",
         meta: { align: "center" },
         cell: ({ row }) => {
-          const orderNumber = row.original.customerOrderNumber;
-          const label = formatCustomerOrderOrdinal(orderNumber);
+          const completedOrderCount = row.original.customerCompletedOrderCount;
 
-          return orderNumber > 1 ? (
+          return completedOrderCount > 0 ? (
             <Badge
               className="border-primary/20 bg-primary/10 text-primary"
               variant="secondary"
             >
-              {label}
+              {completedOrderCount}
             </Badge>
           ) : (
-            <span className="text-muted-foreground">{label}</span>
+            <span className="text-muted-foreground">0</span>
           );
         },
       }),
