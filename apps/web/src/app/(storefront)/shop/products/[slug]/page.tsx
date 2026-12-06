@@ -214,6 +214,7 @@ export default async function ProductPage({
             <div className="mt-5">
               {product.productType === "combo" && product.combo ? (
                 <ComboPurchase
+                  key={`${product.id}:${product.combo.revision}`}
                   initialCompareAtPrice={product.compareAtPrice}
                   initialSize={initialSize}
                   productId={product.id}
