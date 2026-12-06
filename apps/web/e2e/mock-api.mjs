@@ -374,11 +374,12 @@ const comboFixtureProduct = {
     compareAtPrice: null,
     itemCount: 2,
     revision: 1,
+    // Like the live catalog, each color is stored as its own product.
     components: [
       {
         id: "00000000-0000-4000-8000-000000000301",
         productId: "00000000-0000-4000-8000-000000000311",
-        productName: "Full Zip Jacket",
+        productName: "Full Zip Jacket - Navy",
         fixedColor: null,
         variants: [
           {
@@ -390,6 +391,14 @@ const comboFixtureProduct = {
             inStock: true,
             availableQuantity: 3,
           },
+        ],
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000305",
+        productId: "00000000-0000-4000-8000-000000000312",
+        productName: "Full Zip Jacket - Red",
+        fixedColor: null,
+        variants: [
           {
             variantId: "00000000-0000-4000-8000-000000000312",
             color: "Red",
@@ -402,9 +411,9 @@ const comboFixtureProduct = {
         ],
       },
       {
-        id: "00000000-0000-4000-8000-000000000302",
+        id: "00000000-0000-4000-8000-000000000306",
         productId: "00000000-0000-4000-8000-000000000321",
-        productName: "Half Zip Jacket",
+        productName: "Half Zip Jacket - Black",
         fixedColor: null,
         variants: [
           {
@@ -416,6 +425,14 @@ const comboFixtureProduct = {
             inStock: true,
             availableQuantity: 3,
           },
+        ],
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000302",
+        productId: "00000000-0000-4000-8000-000000000322",
+        productName: "Half Zip Jacket - Olive",
+        fixedColor: null,
+        variants: [
           {
             variantId: "00000000-0000-4000-8000-000000000322",
             color: "Olive",
@@ -607,15 +624,13 @@ const server = createServer(async (request, response) => {
   }
   if (url.pathname === "/api/v1/cart/combos" && method === "POST") {
     const body = await readBody(request);
-    const selectedByComponent = new Map(
-      (Array.isArray(body?.selections) ? body.selections : []).map(
-        (selection) => [selection.componentId, selection.variantId],
-      ),
-    );
-    const selections = comboFixtureProduct.combo.components.map((component) => {
-      const variantId = selectedByComponent.get(component.id);
-      const variant = component.variants.find(
-        (candidate) => candidate.variantId === variantId,
+    const requested = Array.isArray(body?.selections) ? body.selections : [];
+    const selections = requested.map((selection) => {
+      const component = comboFixtureProduct.combo.components.find(
+        (candidate) => candidate.id === selection.componentId,
+      );
+      const variant = component?.variants.find(
+        (candidate) => candidate.variantId === selection.variantId,
       );
       return variant
         ? {
@@ -633,6 +648,7 @@ const server = createServer(async (request, response) => {
       body?.productId !== comboFixtureProduct.id ||
       body?.revision !== storefrontCart.revision ||
       body?.comboRevision !== comboFixtureProduct.combo.revision ||
+      selections.length !== comboFixtureProduct.combo.itemCount ||
       selections.some((selection) => selection === null)
     ) {
       send(response, 409, {
