@@ -891,13 +891,29 @@ test("combo items are chosen one card at a time and the cart receives the chosen
 
   const firstItem = page.getByRole("region", { name: "Item 1 of 2" });
   const secondItem = page.getByRole("region", { name: "Item 2 of 2" });
-  await expect(firstItem.getByRole("combobox")).toHaveText("Full Zip Jacket");
-  await expect(secondItem.getByRole("combobox")).toHaveText("Half Zip Jacket");
+  // Each color is its own product in the catalog, but every item card shows
+  // one style with that style's colors only, and no product dropdown.
+  await expect(
+    firstItem.getByText("Full Zip Jacket", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    secondItem.getByText("Half Zip Jacket", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("combobox")).toHaveCount(0);
+  const firstItemColors = firstItem.getByRole("group", {
+    name: "Color for item 1",
+  });
+  const secondItemColors = secondItem.getByRole("group", {
+    name: "Color for item 2",
+  });
+  await expect(firstItemColors.getByRole("button")).toHaveText(["Navy", "Red"]);
+  await expect(secondItemColors.getByRole("button")).toHaveText([
+    "Black",
+    "Olive",
+  ]);
   // The first in-stock color is preselected; a color's only size is too.
   await expect(
-    firstItem
-      .getByRole("group", { name: "Color for item 1" })
-      .getByRole("button", { name: "Navy" }),
+    firstItemColors.getByRole("button", { name: "Navy" }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect(
     firstItem
@@ -905,22 +921,7 @@ test("combo items are chosen one card at a time and the cart receives the chosen
       .locator('[aria-pressed="true"]'),
   ).toHaveText("M");
 
-  // Switching product keeps the item card and picks a valid color for it.
-  await secondItem.getByRole("combobox").click();
-  await page.getByRole("option", { name: "Full Zip Jacket" }).click();
-  await expect(secondItem.getByRole("combobox")).toHaveText("Full Zip Jacket");
-  await secondItem.getByRole("combobox").click();
-  await page.getByRole("option", { name: "Half Zip Jacket" }).click();
-  await expect(
-    secondItem
-      .getByRole("group", { name: "Color for item 2" })
-      .getByRole("button", { name: "Black" }),
-  ).toHaveAttribute("aria-pressed", "true");
-
-  await secondItem
-    .getByRole("group", { name: "Color for item 2" })
-    .getByRole("button", { name: "Olive" })
-    .click();
+  await secondItemColors.getByRole("button", { name: "Olive" }).click();
   await expect(
     secondItem
       .getByRole("group", { name: "Size for item 2" })

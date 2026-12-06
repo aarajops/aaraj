@@ -33,8 +33,15 @@ import { SizeGuideTable } from "./size-guide-table";
 
 type ComboComponent = CatalogCombo["components"][number];
 
-/** One item of a "mix sizes and colors" set: a product, color, and size. */
-type ComboSlot = { componentId: string; color: string; size: string };
+/**
+ * A product style shoppers choose from, such as "Full-Zip Jacket". When the
+ * catalog stores each color as its own product ("Full-Zip Jacket - Black"),
+ * those products are grouped into one style whose colors span all of them.
+ */
+type ComboStyle = { key: string; name: string; components: ComboComponent[] };
+
+/** One item of a "mix sizes and colors" set: a style, color, and size. */
+type ComboSlot = { styleKey: string; color: string; size: string };
 
 export function ComboPurchase({
   productId,
@@ -112,17 +119,20 @@ export function ComboPurchase({
       0,
     );
   const slotMode = combo.selectionMode === "mix_sizes_and_colors";
+  const styles = useMemo(() => getComboStyles(combo), [combo]);
+  // With one style per item (a jacket and a sweatshirt), each item keeps its style.
+  const stylesLocked = styles.length === combo.itemCount;
   const slotItems = slotMode
     ? slots.map((slot) => {
-        const component = combo.components.find(
-          ({ id }) => id === slot.componentId,
-        );
+        const style = styles.find(({ key }) => key === slot.styleKey);
+        const match = style
+          ? findStyleVariant(style, slot.color, slot.size)
+          : undefined;
         return {
           slot,
-          component,
-          variant: component
-            ? findVariant(component, slot.color, slot.size)
-            : undefined,
+          style,
+          component: match?.component,
+          variant: match?.variant,
         };
       })
     : [];
@@ -151,7 +161,9 @@ export function ComboPurchase({
     nextSlotStep === null
       ? null
       : nextSlotStep === "product"
-        ? `Choose another product for item ${firstIncompleteSlot + 1}.`
+        ? stylesLocked
+          ? `Item ${firstIncompleteSlot + 1} is out of stock.`
+          : `Choose another product for item ${firstIncompleteSlot + 1}.`
         : `Choose a ${nextSlotStep} for item ${firstIncompleteSlot + 1}.`;
 
   const selectedItems =
@@ -235,20 +247,20 @@ export function ComboPurchase({
     });
   }
 
-  function chooseSlotProduct(slotIndex: number, componentId: string) {
-    const component = combo.components.find(({ id }) => id === componentId);
-    if (!component) return;
+  function chooseSlotStyle(slotIndex: number, styleKey: string) {
+    const style = styles.find(({ key }) => key === styleKey);
+    if (!style) return;
     setSlots((current) =>
       current.map((slot, index) => {
         if (index !== slotIndex) return slot;
         const color =
-          findOption(availableColors(component), slot.color) ??
-          availableColors(component)[0] ??
+          findOption(availableColors(style), slot.color) ??
+          availableColors(style)[0] ??
           "";
         return {
-          componentId,
+          styleKey,
           color,
-          size: nextSlotSize(component, color, slot.size),
+          size: nextSlotSize(style, color, slot.size),
         };
       }),
     );
@@ -258,14 +270,12 @@ export function ComboPurchase({
     setSlots((current) =>
       current.map((slot, index) => {
         if (index !== slotIndex) return slot;
-        const component = combo.components.find(
-          ({ id }) => id === slot.componentId,
-        );
-        if (!component) return slot;
+        const style = styles.find(({ key }) => key === slot.styleKey);
+        if (!style) return slot;
         return {
           ...slot,
           color,
-          size: nextSlotSize(component, color, slot.size),
+          size: nextSlotSize(style, color, slot.size),
         };
       }),
     );
@@ -403,15 +413,17 @@ export function ComboPurchase({
         </fieldset>
       ) : combo.selectionMode === "mix_sizes_and_colors" ? (
         <div className="space-y-3" ref={slotListRef}>
-          {slotItems.map(({ slot, component }, slotIndex) => {
-            if (!component) return null;
+          {slotItems.map(({ slot, style, component }, slotIndex) => {
+            if (!style) return null;
             const headingId = `combo-item-${slotIndex}`;
             const itemNumber = slotIndex + 1;
-            const colors = componentColors(component);
+            const colors = styleColors(style);
             const sizes = orderedSizes(
-              component.variants
-                .filter((variant) => sameOption(variant.color, slot.color))
-                .map(({ sizeLabel }) => sizeLabel),
+              style.components.flatMap((option) =>
+                option.variants
+                  .filter((variant) => sameOption(variant.color, slot.color))
+                  .map(({ sizeLabel }) => sizeLabel),
+              ),
               sizeOrder,
             );
             const ready = isSlotReady(slotIndex);
@@ -438,35 +450,48 @@ export function ComboPurchase({
                 </div>
                 <div className="flex items-center gap-3">
                   <ComboComponentThumbnail
-                    thumbnail={getComponentThumbnail(component, slot.color)}
+                    thumbnail={getComponentThumbnail(
+                      component ??
+                        style.components.find((option) =>
+                          option.variants.some((variant) =>
+                            sameOption(variant.color, slot.color),
+                          ),
+                        ) ??
+                        style.components[0]!,
+                      slot.color,
+                    )}
                   />
-                  {combo.components.length > 1 ? (
+                  {!stylesLocked && styles.length > 1 ? (
                     <div className="min-w-0 flex-1" data-slot-step="product">
                       <Select
-                        items={combo.components.map(({ id, productName }) => ({
-                          label: productName,
-                          value: id,
+                        items={styles.map(({ key, name }) => ({
+                          label: name,
+                          value: key,
                         }))}
                         onValueChange={(value) => {
                           if (typeof value === "string")
-                            chooseSlotProduct(slotIndex, value);
+                            chooseSlotStyle(slotIndex, value);
                         }}
-                        value={component.id}
+                        value={style.key}
                       >
                         <SelectTrigger
                           aria-label={`Product for item ${itemNumber}`}
                           className="h-auto min-h-10 py-2 text-left font-medium"
                         >
-                          <SelectValue />
+                          <SelectValue className="line-clamp-2 whitespace-normal" />
                         </SelectTrigger>
-                        <SelectContent>
-                          {combo.components.map((option) => (
+                        <SelectContent
+                          alignItemWithTrigger={false}
+                          className="w-[var(--anchor-width)]"
+                        >
+                          {styles.map((option) => (
                             <SelectItem
+                              className="[&>*]:whitespace-normal"
                               disabled={availableColors(option).length === 0}
-                              key={option.id}
-                              value={option.id}
+                              key={option.key}
+                              value={option.key}
                             >
-                              {option.productName}
+                              {option.name}
                               {availableColors(option).length === 0 &&
                                 " (Stock out)"}
                             </SelectItem>
@@ -476,7 +501,7 @@ export function ComboPurchase({
                     </div>
                   ) : (
                     <p className="min-w-0 flex-1 text-sm font-medium">
-                      {component.productName}
+                      {style.name}
                     </p>
                   )}
                 </div>
@@ -493,7 +518,7 @@ export function ComboPurchase({
                     <div className="flex flex-wrap gap-2">
                       {colors.map((color) => {
                         const selected = sameOption(slot.color, color);
-                        const available = availableColors(component).some(
+                        const available = availableColors(style).some(
                           (option) => sameOption(option, color),
                         );
                         return (
@@ -527,11 +552,11 @@ export function ComboPurchase({
                     <div className="flex flex-wrap gap-2">
                       {sizes.map((size) => {
                         const selected = sameOption(slot.size, size);
-                        const variant = findVariant(
-                          component,
+                        const variant = findStyleVariant(
+                          style,
                           slot.color,
                           size,
-                        );
+                        )?.variant;
                         const available = Boolean(
                           variant &&
                           variant.availableQuantity >
@@ -843,41 +868,68 @@ export function ComboPurchase({
 }
 
 /**
- * Starts each item on a different product (one of each, wrapping when the set
- * has more items than products) with its first in-stock color preselected.
+ * Starts each item on a different style (one of each, wrapping when the set
+ * has more items than styles) with its first in-stock color preselected.
  */
 function createInitialSlots(
   combo: CatalogCombo,
   initialSize: string | undefined,
 ): ComboSlot[] {
   if (combo.selectionMode !== "mix_sizes_and_colors") return [];
-  const inStock = combo.components.filter(
-    (component) => availableColors(component).length > 0,
-  );
-  const choices = inStock.length > 0 ? inStock : combo.components;
+  const styles = getComboStyles(combo);
+  const inStock = styles.filter((style) => availableColors(style).length > 0);
+  const choices =
+    styles.length === combo.itemCount || inStock.length === 0
+      ? styles
+      : inStock;
   return Array.from({ length: combo.itemCount }, (_, index) => {
-    const component = choices[index % choices.length]!;
-    const color = availableColors(component)[0] ?? "";
+    const style = choices[index % choices.length]!;
+    const color = availableColors(style)[0] ?? "";
     return {
-      componentId: component.id,
+      styleKey: style.key,
       color,
-      size: nextSlotSize(component, color, initialSize ?? ""),
+      size: nextSlotSize(style, color, initialSize ?? ""),
     };
   });
 }
 
-/** Keeps the current size when the new color has it, like a normal product page. */
-function nextSlotSize(
-  component: ComboComponent,
-  color: string,
-  currentSize: string,
-) {
-  const sizes = component.variants
-    .filter(
-      (variant) =>
-        sameOption(variant.color, color) && variant.availableQuantity > 0,
+function getComboStyles(combo: CatalogCombo): ComboStyle[] {
+  const styles: ComboStyle[] = [];
+  for (const component of combo.components) {
+    const name = getStyleName(component);
+    const key = normalizeOption(name);
+    const style = styles.find((candidate) => candidate.key === key);
+    if (style) style.components.push(component);
+    else styles.push({ key, name, components: [component] });
+  }
+  return styles;
+}
+
+/** "Full-Zip Jacket - Black" becomes "Full-Zip Jacket" for a Black-only product. */
+function getStyleName(component: ComboComponent) {
+  const name = component.productName.trim();
+  const colors = uniqueOptions(component.variants.map(({ color }) => color));
+  if (colors.length !== 1) return name;
+  const color = colors[0]!.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const style = name
+    .replace(
+      new RegExp(`\\s*(?:[-–—|/:,]\\s*${color}|\\(\\s*${color}\\s*\\))$`, "i"),
+      "",
     )
-    .map(({ sizeLabel }) => sizeLabel);
+    .trim();
+  return style || name;
+}
+
+/** Keeps the current size when the new color has it, like a normal product page. */
+function nextSlotSize(style: ComboStyle, color: string, currentSize: string) {
+  const sizes = style.components.flatMap((component) =>
+    component.variants
+      .filter(
+        (variant) =>
+          sameOption(variant.color, color) && variant.availableQuantity > 0,
+      )
+      .map(({ sizeLabel }) => sizeLabel),
+  );
   return (
     findOption(sizes, currentSize) ?? (sizes.length === 1 ? sizes[0]! : "")
   );
@@ -885,35 +937,50 @@ function nextSlotSize(
 
 function getSlotStep({
   slot,
-  component,
+  style,
 }: {
   slot: ComboSlot;
-  component: ComboComponent | undefined;
+  style: ComboStyle | undefined;
 }): "product" | "color" | "size" {
-  if (!component || availableColors(component).length === 0) return "product";
+  if (!style || availableColors(style).length === 0) return "product";
   return slot.color ? "size" : "color";
 }
 
-function componentColors(component: ComboComponent) {
-  return uniqueOptions(component.variants.map(({ color }) => color)).sort(
-    (left, right) => left.localeCompare(right, "en", { sensitivity: "base" }),
+function styleColors(style: ComboStyle) {
+  return uniqueOptions(
+    style.components.flatMap(({ variants }) =>
+      variants.map(({ color }) => color),
+    ),
+  ).sort((left, right) =>
+    left.localeCompare(right, "en", { sensitivity: "base" }),
   );
 }
 
-function availableColors(component: ComboComponent) {
-  return componentColors(component).filter((color) =>
-    component.variants.some(
-      (variant) =>
-        sameOption(variant.color, color) && variant.availableQuantity > 0,
+function availableColors(style: ComboStyle) {
+  return styleColors(style).filter((color) =>
+    style.components.some(({ variants }) =>
+      variants.some(
+        (variant) =>
+          sameOption(variant.color, color) && variant.availableQuantity > 0,
+      ),
     ),
   );
 }
 
-function findVariant(component: ComboComponent, color: string, size: string) {
+/** Finds the source product and variant behind a style, color, and size. */
+function findStyleVariant(style: ComboStyle, color: string, size: string) {
   if (!color || !size) return undefined;
-  return component.variants.find(
-    (variant) =>
-      sameOption(variant.color, color) && sameOption(variant.sizeLabel, size),
+  const matches = style.components.flatMap((component) =>
+    component.variants
+      .filter(
+        (variant) =>
+          sameOption(variant.color, color) &&
+          sameOption(variant.sizeLabel, size),
+      )
+      .map((variant) => ({ component, variant })),
+  );
+  return (
+    matches.find(({ variant }) => variant.availableQuantity > 0) ?? matches[0]
   );
 }
 
