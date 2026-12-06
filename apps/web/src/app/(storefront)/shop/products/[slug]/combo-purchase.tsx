@@ -1,15 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useMemo, useState } from "react";
-import {
-  AnimatePresence,
-  domMax,
-  LazyMotion,
-  MotionConfig,
-  useIsPresent,
-} from "motion/react";
-import * as m from "motion/react-m";
+import { useMemo, useRef, useState } from "react";
 import type {
   CatalogCombo,
   CatalogComboThumbnail,
@@ -21,75 +13,28 @@ import {
   getComboRegularPrice,
   MAX_CART_QUANTITY_PER_VARIANT,
 } from "@aaraj/contracts";
-import { ArrowRight, Package, ShoppingCart } from "lucide-react";
+import { ArrowRight, Check, Package, ShoppingCart } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import { Button } from "@/components/ui/button";
 import { FieldDescription } from "@/components/ui/field";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import { useCartSheet, useCartStore } from "@/features/cart/cart-provider";
 import { ProductPrice } from "@/features/catalog/product-price";
 import { SizeGuideTable } from "./size-guide-table";
 
-function ComboQuantityControls({
-  componentName,
-  color,
-  size,
-  quantity,
-  canAdd,
-  onRemove,
-  onAdd,
-}: {
-  componentName: string;
-  color: string;
-  size: string;
-  quantity: number;
-  canAdd: boolean;
-  onRemove: () => void;
-  onAdd: () => void;
-}) {
-  const isPresent = useIsPresent();
+type ComboComponent = CatalogCombo["components"][number];
 
-  return (
-    <m.div
-      aria-hidden={!isPresent}
-      inert={!isPresent}
-      animate={{ opacity: 1, x: 0 }}
-      className="relative z-20 flex shrink-0 items-center gap-0.5"
-      exit={{ opacity: 0, x: 8 }}
-      initial={{ opacity: 0, x: 8 }}
-    >
-      <Button
-        aria-label={`Remove one ${componentName} ${color} size ${size}`}
-        onClick={onRemove}
-        className="h-6 w-6 p-0"
-        size="sm"
-        type="button"
-        variant="ghost"
-      >
-        −
-      </Button>
-      <span
-        aria-live="polite"
-        className="min-w-4 text-center text-xs tabular-nums"
-      >
-        {quantity}
-      </span>
-      <Button
-        aria-label={`Add one ${componentName} ${color} size ${size}`}
-        disabled={!canAdd}
-        onClick={onAdd}
-        className="h-6 w-6 p-0"
-        size="sm"
-        type="button"
-        variant="ghost"
-      >
-        +
-      </Button>
-    </m.div>
-  );
-}
+/** One item of a "mix sizes and colors" set: a product, color, and size. */
+type ComboSlot = { componentId: string; color: string; size: string };
 
 export function ComboPurchase({
   productId,
@@ -116,8 +61,10 @@ export function ComboPurchase({
   const addCombo = useCartStore((state) => state.addCombo);
   const refresh = useCartStore((state) => state.refresh);
   const [sharedSize, setSharedSize] = useState(initialSize ?? "");
-  const [activeColor, setActiveColor] = useState("");
-  const [prefetchColor, setPrefetchColor] = useState<string | null>(null);
+  const [slots, setSlots] = useState<ComboSlot[]>(() =>
+    createInitialSlots(combo, initialSize),
+  );
+  const slotListRef = useRef<HTMLDivElement>(null);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [status, setStatus] = useState<string | null>(null);
 
@@ -135,28 +82,6 @@ export function ComboPurchase({
       ),
     [combo.components, sizeOrder],
   );
-  const mixColorOptions = useMemo(() => {
-    const byColor = new Map<
-      string,
-      { color: string; selectedCount: number; availableQuantity: number }
-    >();
-    for (const component of combo.components) {
-      for (const variant of component.variants) {
-        const key = normalizeOption(variant.color);
-        const summary = byColor.get(key) ?? {
-          color: variant.color,
-          selectedCount: 0,
-          availableQuantity: 0,
-        };
-        summary.selectedCount += quantities[variant.variantId] ?? 0;
-        summary.availableQuantity += variant.availableQuantity;
-        byColor.set(key, summary);
-      }
-    }
-    return [...byColor.values()].sort((left, right) =>
-      left.color.localeCompare(right.color, "en", { sensitivity: "base" }),
-    );
-  }, [combo.components, quantities]);
   const fixedSizeOptions = useMemo(
     () => getFixedComboSizes(combo, sizeOrder),
     [combo, sizeOrder],
@@ -186,40 +111,48 @@ export function ComboPurchase({
         ),
       0,
     );
-  const activeMixColor =
-    mixColorOptions.find(({ color }) => sameOption(color, activeColor))
-      ?.color ??
-    mixColorOptions.find(({ availableQuantity }) => availableQuantity > 0)
-      ?.color ??
-    mixColorOptions[0]?.color ??
-    "";
-
-  const prefetchColorThumbnails = (color: string) => {
-    if (
-      sameOption(color, activeMixColor) ||
-      !mixColorOptions.some(
-        (option) =>
-          sameOption(option.color, color) && option.availableQuantity > 0,
-      )
-    ) {
-      return;
-    }
-
-    setPrefetchColor(color);
+  const slotMode = combo.selectionMode === "mix_sizes_and_colors";
+  const slotItems = slotMode
+    ? slots.map((slot) => {
+        const component = combo.components.find(
+          ({ id }) => id === slot.componentId,
+        );
+        return {
+          slot,
+          component,
+          variant: component
+            ? findVariant(component, slot.color, slot.size)
+            : undefined,
+        };
+      })
+    : [];
+  /** Units of a variant already used by the other items in the set. */
+  const demandFromOtherSlots = (variantId: string, slotIndex: number) =>
+    slotItems.filter(
+      ({ variant }, index) =>
+        index !== slotIndex && variant?.variantId === variantId,
+    ).length;
+  const isSlotReady = (slotIndex: number) => {
+    const variant = slotItems[slotIndex]?.variant;
+    return Boolean(
+      variant &&
+      variant.availableQuantity >
+        demandFromOtherSlots(variant.variantId, slotIndex),
+    );
   };
-
-  const thumbnailsToPrefetch =
-    prefetchColor && !sameOption(prefetchColor, activeMixColor)
-      ? combo.components.flatMap((component) => {
-          const hasColorVariants = component.variants.some((variant) =>
-            sameOption(variant.color, prefetchColor),
-          );
-          const thumbnail = hasColorVariants
-            ? getComponentThumbnail(component, prefetchColor)
-            : undefined;
-          return thumbnail ? [thumbnail] : [];
-        })
-      : [];
+  const firstIncompleteSlot = slotItems.findIndex(
+    (_, index) => !isSlotReady(index),
+  );
+  const nextSlotStep =
+    firstIncompleteSlot === -1
+      ? null
+      : getSlotStep(slotItems[firstIncompleteSlot]!);
+  const nextStepHint =
+    nextSlotStep === null
+      ? null
+      : nextSlotStep === "product"
+        ? `Choose another product for item ${firstIncompleteSlot + 1}.`
+        : `Choose a ${nextSlotStep} for item ${firstIncompleteSlot + 1}.`;
 
   const selectedItems =
     combo.selectionMode === "fixed_combo"
@@ -231,19 +164,30 @@ export function ComboPurchase({
           );
           return variant ? [{ component, variant, quantity: 1 }] : [];
         })
-      : combo.components.flatMap((component) =>
-          component.variants.flatMap((variant) => {
-            const quantity = quantities[variant.variantId] ?? 0;
-            if (
-              quantity < 1 ||
-              (combo.selectionMode === "mix_colors_one_size" &&
-                !sameOption(variant.sizeLabel, sharedSize))
-            ) {
-              return [];
-            }
-            return [{ component, variant, quantity }];
-          }),
-        );
+      : slotMode
+        ? // Keep the request in catalog component order, like the cart shows it.
+          slotItems
+            .flatMap(({ component, variant }) =>
+              component && variant ? [{ component, variant, quantity: 1 }] : [],
+            )
+            .sort(
+              (left, right) =>
+                combo.components.indexOf(left.component) -
+                combo.components.indexOf(right.component),
+            )
+        : combo.components.flatMap((component) =>
+            component.variants.flatMap((variant) => {
+              const quantity = quantities[variant.variantId] ?? 0;
+              if (
+                quantity < 1 ||
+                (combo.selectionMode === "mix_colors_one_size" &&
+                  !sameOption(variant.sizeLabel, sharedSize))
+              ) {
+                return [];
+              }
+              return [{ component, variant, quantity }];
+            }),
+          );
   const selectedTotal = selectedItems.reduce(
     (total, item) => total + item.quantity,
     0,
@@ -251,8 +195,11 @@ export function ComboPurchase({
   const complete =
     combo.selectionMode === "fixed_combo"
       ? selectedItems.length === combo.itemCount && Boolean(sharedSize)
-      : selectedTotal === combo.itemCount &&
-        (combo.selectionMode !== "mix_colors_one_size" || Boolean(sharedSize));
+      : slotMode
+        ? slots.length === combo.itemCount && firstIncompleteSlot === -1
+        : selectedTotal === combo.itemCount &&
+          (combo.selectionMode !== "mix_colors_one_size" ||
+            Boolean(sharedSize));
   const displayedCompareAtPrice = complete
     ? getComboRegularPrice(
         combo,
@@ -288,8 +235,70 @@ export function ComboPurchase({
     });
   }
 
+  function chooseSlotProduct(slotIndex: number, componentId: string) {
+    const component = combo.components.find(({ id }) => id === componentId);
+    if (!component) return;
+    setSlots((current) =>
+      current.map((slot, index) => {
+        if (index !== slotIndex) return slot;
+        const color =
+          findOption(availableColors(component), slot.color) ??
+          availableColors(component)[0] ??
+          "";
+        return {
+          componentId,
+          color,
+          size: nextSlotSize(component, color, slot.size),
+        };
+      }),
+    );
+  }
+
+  function chooseSlotColor(slotIndex: number, color: string) {
+    setSlots((current) =>
+      current.map((slot, index) => {
+        if (index !== slotIndex) return slot;
+        const component = combo.components.find(
+          ({ id }) => id === slot.componentId,
+        );
+        if (!component) return slot;
+        return {
+          ...slot,
+          color,
+          size: nextSlotSize(component, color, slot.size),
+        };
+      }),
+    );
+  }
+
+  function chooseSlotSize(slotIndex: number, size: string) {
+    setSlots((current) =>
+      current.map((slot, index) =>
+        index === slotIndex ? { ...slot, size } : slot,
+      ),
+    );
+  }
+
+  /** Brings the first unfinished item into view and focuses its next step. */
+  function showNextSlotStep() {
+    if (firstIncompleteSlot === -1 || nextSlotStep === null) return;
+    const card = slotListRef.current?.querySelector<HTMLElement>(
+      `[data-slot-index="${firstIncompleteSlot}"]`,
+    );
+    card?.scrollIntoView({ behavior: "smooth", block: "center" });
+    card
+      ?.querySelector<HTMLButtonElement>(
+        `[data-slot-step="${nextSlotStep}"] button:not(:disabled)`,
+      )
+      ?.focus({ preventScroll: true });
+  }
+
   async function addSelectedCombo(buyNow = false) {
-    if (!complete || !inStock) return;
+    if (!inStock) return;
+    if (!complete) {
+      if (slotMode) showNextSlotStep();
+      return;
+    }
     setStatus(null);
     const selections = selectedItems.flatMap(
       ({ component, variant, quantity }) =>
@@ -320,32 +329,16 @@ export function ComboPurchase({
       .filter((line) => line.productId === productId)
       .reduce((quantity, line) => quantity + line.quantity, 0) >=
     MAX_CART_QUANTITY_PER_VARIANT;
+  // Incomplete sets keep their buttons enabled so a tap can show the next step.
   const blocked =
-    !complete || !inStock || quantityLimitReached || isMutating || isLoading;
+    (!complete && !slotMode) ||
+    !inStock ||
+    quantityLimitReached ||
+    isMutating ||
+    isLoading;
 
   return (
     <div className="space-y-4">
-      {thumbnailsToPrefetch.length > 0 && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed left-0 top-0 -z-10 size-px overflow-hidden opacity-0"
-        >
-          {thumbnailsToPrefetch.map((thumbnail) => (
-            <Image
-              key={thumbnail.card.src}
-              alt=""
-              className="size-px"
-              decoding="async"
-              fetchPriority="low"
-              height={thumbnail.card.height}
-              loading="eager"
-              sizes="(min-width: 640px) 72px, 64px"
-              src={thumbnail.card.src}
-              width={thumbnail.card.width}
-            />
-          ))}
-        </div>
-      )}
       <div aria-live="polite" aria-atomic="true">
         <ProductPrice
           price={{ amountBdt: combo.price.amountBdt }}
@@ -363,6 +356,11 @@ export function ComboPurchase({
         <p className="text-sm text-muted-foreground">
           Choose one size, then select exactly {combo.itemCount} items from the
           available colors.
+        </p>
+      )}
+      {slotMode && (
+        <p className="text-sm text-muted-foreground">
+          Choose a color and size for each of the {combo.itemCount} items.
         </p>
       )}
       {!inStock && (
@@ -404,207 +402,166 @@ export function ComboPurchase({
           )}
         </fieldset>
       ) : combo.selectionMode === "mix_sizes_and_colors" ? (
-        <div className="space-y-4">
-          <fieldset className="space-y-3">
-            <legend className="flex w-full flex-col gap-1 text-sm font-medium lg:flex-row lg:items-center lg:justify-between">
-              <span>
-                Color
-                <span className="font-normal text-muted-foreground">
-                  {` (Choose ${combo.itemCount} items across colors and sizes)`}
-                </span>
-              </span>
-              <span
-                aria-live="polite"
-                className="self-end font-normal text-muted-foreground lg:self-auto"
+        <div className="space-y-3" ref={slotListRef}>
+          {slotItems.map(({ slot, component }, slotIndex) => {
+            if (!component) return null;
+            const headingId = `combo-item-${slotIndex}`;
+            const itemNumber = slotIndex + 1;
+            const colors = componentColors(component);
+            const sizes = orderedSizes(
+              component.variants
+                .filter((variant) => sameOption(variant.color, slot.color))
+                .map(({ sizeLabel }) => sizeLabel),
+              sizeOrder,
+            );
+            const ready = isSlotReady(slotIndex);
+            return (
+              <section
+                aria-labelledby={headingId}
+                className="space-y-3 rounded-lg border border-border p-3"
+                data-slot-index={slotIndex}
+                key={slotIndex}
               >
-                {selectedCount} of {combo.itemCount} selected
-              </span>
-            </legend>
-            <div className="flex flex-wrap gap-2">
-              {mixColorOptions.map(
-                ({
-                  color,
-                  selectedCount: colorSelectedCount,
-                  availableQuantity,
-                }) => {
-                  const selected = sameOption(activeMixColor, color);
-                  const available = availableQuantity > 0;
-                  return (
-                    <Button
-                      key={color}
-                      aria-label={`Choose color ${color}${colorSelectedCount > 0 ? `, ${colorSelectedCount} selected` : ""}${!available ? ", unavailable" : ""}`}
-                      aria-pressed={selected}
-                      className={
-                        !available && colorSelectedCount === 0
-                          ? "relative border-border/50 text-muted-foreground/50 disabled:opacity-100"
-                          : undefined
-                      }
-                      disabled={!available && colorSelectedCount === 0}
-                      onClick={() => setActiveColor(color)}
-                      onFocus={() => prefetchColorThumbnails(color)}
-                      onPointerEnter={() => prefetchColorThumbnails(color)}
-                      type="button"
-                      variant={selected ? "default" : "outline"}
-                    >
-                      {color}
-                      {colorSelectedCount > 0 ? ` · ${colorSelectedCount}` : ""}
-                      {!available && colorSelectedCount === 0 && (
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-muted-foreground/40"
-                        ></span>
-                      )}
-                    </Button>
-                  );
-                },
-              )}
-            </div>
-          </fieldset>
-
-          {activeMixColor && (
-            <LazyMotion features={domMax} strict>
-              <MotionConfig
-                reducedMotion="user"
-                transition={{ duration: 0.18, ease: "easeOut" }}
-              >
-                <div
-                  aria-label={`Products available in ${activeMixColor}`}
-                  className="divide-y divide-border overflow-hidden rounded-lg border border-border"
-                  role="region"
-                >
-                  {combo.components.map((component) => {
-                    const colorVariants = component.variants.filter((variant) =>
-                      sameOption(variant.color, activeMixColor),
-                    );
-                    const options = orderedSizes(
-                      colorVariants.map(({ sizeLabel }) => sizeLabel),
-                      sizeOrder,
-                    ).flatMap((size) =>
-                      colorVariants.filter((variant) =>
-                        sameOption(variant.sizeLabel, size),
-                      ),
-                    );
-                    if (options.length === 0) return null;
-                    const thumbnail = getComponentThumbnail(
-                      component,
-                      activeMixColor,
-                    );
-
-                    return (
-                      <section
-                        aria-label={component.productName}
-                        className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:gap-3"
-                        key={component.id}
-                      >
-                        <div className="flex min-w-0 items-center gap-3 sm:contents">
-                          <ComboComponentThumbnail thumbnail={thumbnail} />
-                          <h3
-                            className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold leading-5 sm:hidden"
-                            title={component.productName}
-                          >
-                            {component.productName}
-                          </h3>
-                        </div>
-                        <div className="@container min-w-0 flex-1 space-y-2">
-                          <h3
-                            className="hidden line-clamp-2 text-sm font-semibold leading-5 sm:block"
-                            title={component.productName}
-                          >
-                            {component.productName}
-                          </h3>
-                          <fieldset className="min-w-0">
-                            <legend className="sr-only">
-                              Sizes in {activeMixColor} for{" "}
-                              {component.productName}
-                            </legend>
-                            <div className="grid grid-cols-2 gap-1.5 @sm:grid-cols-4">
-                              {options.map((variant) => {
-                                const quantity =
-                                  quantities[variant.variantId] ?? 0;
-                                const canAdd =
-                                  variant.availableQuantity > quantity &&
-                                  selectedCount < combo.itemCount;
-                                const unavailable =
-                                  variant.availableQuantity === 0 &&
-                                  quantity === 0;
-
-                                return (
-                                  <article
-                                    aria-label={`${component.productName}, ${activeMixColor}, size ${variant.sizeLabel}${unavailable ? ", unavailable" : ""}`}
-                                    className={`relative flex min-h-10 min-w-0 items-center gap-1 rounded-md border px-1.5 py-1.5 transition-colors ${quantity > 0 ? "justify-between border-primary bg-primary/5" : "justify-center border-border"}`}
-                                    key={variant.variantId}
-                                  >
-                                    <m.span
-                                      layout="position"
-                                      className={`pointer-events-none relative z-10 whitespace-nowrap text-sm font-medium ${unavailable || (!canAdd && quantity === 0) ? "text-muted-foreground/50" : ""}`}
-                                    >
-                                      {variant.sizeLabel}
-                                      {unavailable && (
-                                        <span
-                                          aria-hidden="true"
-                                          className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-muted-foreground/40"
-                                        />
-                                      )}
-                                    </m.span>
-                                    {quantity === 0 &&
-                                      variant.availableQuantity > 0 && (
-                                        <Button
-                                          className="absolute inset-0 z-0 h-full min-h-10 w-full rounded-md border-0 bg-transparent p-0 shadow-none hover:bg-muted/50"
-                                          disabled={!canAdd}
-                                          onClick={() =>
-                                            setVariantQuantity(variant, 1)
-                                          }
-                                          size="sm"
-                                          type="button"
-                                          variant="ghost"
-                                        >
-                                          <span className="sr-only">
-                                            Add one {component.productName}{" "}
-                                            {activeMixColor} size{" "}
-                                            {variant.sizeLabel}
-                                          </span>
-                                        </Button>
-                                      )}
-                                    <AnimatePresence
-                                      initial={false}
-                                      mode="popLayout"
-                                    >
-                                      {quantity > 0 && (
-                                        <ComboQuantityControls
-                                          canAdd={canAdd}
-                                          color={activeMixColor}
-                                          componentName={component.productName}
-                                          key="quantity-controls"
-                                          onAdd={() =>
-                                            setVariantQuantity(
-                                              variant,
-                                              quantity + 1,
-                                            )
-                                          }
-                                          onRemove={() =>
-                                            setVariantQuantity(
-                                              variant,
-                                              quantity - 1,
-                                            )
-                                          }
-                                          quantity={quantity}
-                                          size={variant.sizeLabel}
-                                        />
-                                      )}
-                                    </AnimatePresence>
-                                  </article>
-                                );
-                              })}
-                            </div>
-                          </fieldset>
-                        </div>
-                      </section>
-                    );
-                  })}
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium" id={headingId}>
+                    Item {itemNumber}{" "}
+                    <span className="font-normal text-muted-foreground">
+                      of {combo.itemCount}
+                    </span>
+                  </h3>
+                  {ready && (
+                    <span className="flex items-center gap-1 text-xs text-primary">
+                      <Check aria-hidden="true" className="size-4" />
+                      <span className="sr-only">Item {itemNumber} ready</span>
+                    </span>
+                  )}
                 </div>
-              </MotionConfig>
-            </LazyMotion>
-          )}
+                <div className="flex items-center gap-3">
+                  <ComboComponentThumbnail
+                    thumbnail={getComponentThumbnail(component, slot.color)}
+                  />
+                  {combo.components.length > 1 ? (
+                    <div className="min-w-0 flex-1" data-slot-step="product">
+                      <Select
+                        items={combo.components.map(({ id, productName }) => ({
+                          label: productName,
+                          value: id,
+                        }))}
+                        onValueChange={(value) => {
+                          if (typeof value === "string")
+                            chooseSlotProduct(slotIndex, value);
+                        }}
+                        value={component.id}
+                      >
+                        <SelectTrigger
+                          aria-label={`Product for item ${itemNumber}`}
+                          className="h-auto min-h-10 py-2 text-left font-medium"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {combo.components.map((option) => (
+                            <SelectItem
+                              disabled={availableColors(option).length === 0}
+                              key={option.id}
+                              value={option.id}
+                            >
+                              {option.productName}
+                              {availableColors(option).length === 0 &&
+                                " (Stock out)"}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : (
+                    <p className="min-w-0 flex-1 text-sm font-medium">
+                      {component.productName}
+                    </p>
+                  )}
+                </div>
+                {colors.length === 1 ? (
+                  <p className="text-sm">
+                    <span className="font-medium">Color:</span> {colors[0]}
+                  </p>
+                ) : (
+                  <fieldset className="space-y-2" data-slot-step="color">
+                    <legend className="text-sm font-medium">
+                      Color
+                      <span className="sr-only"> for item {itemNumber}</span>
+                    </legend>
+                    <div className="flex flex-wrap gap-2">
+                      {colors.map((color) => {
+                        const selected = sameOption(slot.color, color);
+                        const available = availableColors(component).some(
+                          (option) => sameOption(option, color),
+                        );
+                        return (
+                          <Button
+                            aria-pressed={selected}
+                            className={
+                              available
+                                ? undefined
+                                : "relative border-border/50 text-muted-foreground/50 disabled:opacity-100"
+                            }
+                            disabled={!available}
+                            key={color}
+                            onClick={() => chooseSlotColor(slotIndex, color)}
+                            type="button"
+                            variant={selected ? "default" : "outline"}
+                          >
+                            {color}
+                            {!available && <StrikeThrough />}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+                )}
+                {sizes.length > 0 && (
+                  <fieldset className="space-y-2" data-slot-step="size">
+                    <legend className="text-sm font-medium">
+                      Size
+                      <span className="sr-only"> for item {itemNumber}</span>
+                    </legend>
+                    <div className="flex flex-wrap gap-2">
+                      {sizes.map((size) => {
+                        const selected = sameOption(slot.size, size);
+                        const variant = findVariant(
+                          component,
+                          slot.color,
+                          size,
+                        );
+                        const available = Boolean(
+                          variant &&
+                          variant.availableQuantity >
+                            demandFromOtherSlots(variant.variantId, slotIndex),
+                        );
+                        return (
+                          <Button
+                            aria-pressed={selected}
+                            className={
+                              available || selected
+                                ? undefined
+                                : "relative border-border/50 text-muted-foreground/50 disabled:opacity-100"
+                            }
+                            disabled={!available && !selected}
+                            key={size}
+                            onClick={() => chooseSlotSize(slotIndex, size)}
+                            type="button"
+                            variant={selected ? "default" : "outline"}
+                          >
+                            {size}
+                            {!available && !selected && <StrikeThrough />}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+                )}
+              </section>
+            );
+          })}
         </div>
       ) : (
         <>
@@ -810,11 +767,13 @@ export function ComboPurchase({
           <ArrowRight aria-hidden="true" /> Buy now
         </Button>
       </div>
-      {!complete && combo.selectionMode !== "mix_sizes_and_colors" && (
-        <p className="text-sm text-muted-foreground">
+      {!complete && (
+        <p aria-live="polite" className="text-sm text-muted-foreground">
           {combo.selectionMode === "fixed_combo"
             ? "Choose an available shared size to continue."
-            : `Choose exactly ${combo.itemCount} available items to continue.`}
+            : slotMode
+              ? nextStepHint
+              : `Choose exactly ${combo.itemCount} available items to continue.`}
         </p>
       )}
       {status && (
@@ -857,13 +816,20 @@ export function ComboPurchase({
         className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-between gap-3 border-t border-border bg-card px-5 py-3 shadow-lg sm:hidden"
         role="group"
       >
-        <ProductPrice
-          price={{ amountBdt: combo.price.amountBdt }}
-          compareAtPrice={displayedCompareAtPrice}
-          size="prominent"
-        />
+        <div className="min-w-0">
+          <ProductPrice
+            price={{ amountBdt: combo.price.amountBdt }}
+            compareAtPrice={displayedCompareAtPrice}
+            size="prominent"
+          />
+          {slotMode && nextStepHint && (
+            <p className="truncate text-xs text-muted-foreground">
+              {nextStepHint}
+            </p>
+          )}
+        </div>
         <Button
-          className="w-auto"
+          className="w-auto shrink-0"
           disabled={blocked || Boolean(error)}
           onClick={() => void addSelectedCombo(true)}
           size="lg"
@@ -873,6 +839,96 @@ export function ComboPurchase({
         </Button>
       </div>
     </div>
+  );
+}
+
+/**
+ * Starts each item on a different product (one of each, wrapping when the set
+ * has more items than products) with its first in-stock color preselected.
+ */
+function createInitialSlots(
+  combo: CatalogCombo,
+  initialSize: string | undefined,
+): ComboSlot[] {
+  if (combo.selectionMode !== "mix_sizes_and_colors") return [];
+  const inStock = combo.components.filter(
+    (component) => availableColors(component).length > 0,
+  );
+  const choices = inStock.length > 0 ? inStock : combo.components;
+  return Array.from({ length: combo.itemCount }, (_, index) => {
+    const component = choices[index % choices.length]!;
+    const color = availableColors(component)[0] ?? "";
+    return {
+      componentId: component.id,
+      color,
+      size: nextSlotSize(component, color, initialSize ?? ""),
+    };
+  });
+}
+
+/** Keeps the current size when the new color has it, like a normal product page. */
+function nextSlotSize(
+  component: ComboComponent,
+  color: string,
+  currentSize: string,
+) {
+  const sizes = component.variants
+    .filter(
+      (variant) =>
+        sameOption(variant.color, color) && variant.availableQuantity > 0,
+    )
+    .map(({ sizeLabel }) => sizeLabel);
+  return (
+    findOption(sizes, currentSize) ?? (sizes.length === 1 ? sizes[0]! : "")
+  );
+}
+
+function getSlotStep({
+  slot,
+  component,
+}: {
+  slot: ComboSlot;
+  component: ComboComponent | undefined;
+}): "product" | "color" | "size" {
+  if (!component || availableColors(component).length === 0) return "product";
+  return slot.color ? "size" : "color";
+}
+
+function componentColors(component: ComboComponent) {
+  return uniqueOptions(component.variants.map(({ color }) => color)).sort(
+    (left, right) => left.localeCompare(right, "en", { sensitivity: "base" }),
+  );
+}
+
+function availableColors(component: ComboComponent) {
+  return componentColors(component).filter((color) =>
+    component.variants.some(
+      (variant) =>
+        sameOption(variant.color, color) && variant.availableQuantity > 0,
+    ),
+  );
+}
+
+function findVariant(component: ComboComponent, color: string, size: string) {
+  if (!color || !size) return undefined;
+  return component.variants.find(
+    (variant) =>
+      sameOption(variant.color, color) && sameOption(variant.sizeLabel, size),
+  );
+}
+
+function findOption(options: string[], value: string) {
+  return value
+    ? options.find((option) => sameOption(option, value))
+    : undefined;
+}
+
+function StrikeThrough() {
+  return (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-muted-foreground/40"
+    />
   );
 }
 
@@ -979,10 +1035,26 @@ function getFixedComboSizes(combo: CatalogCombo, sizeOrder: string[]) {
   return orderedSizes(shared ?? [], sizeOrder);
 }
 
+/** Used when the combo has no size guide to order its sizes. */
+const STANDARD_APPAREL_SIZES = [
+  "XXS",
+  "XS",
+  "S",
+  "M",
+  "L",
+  "XL",
+  "XXL",
+  "3XL",
+  "4XL",
+  "5XL",
+];
+
 function orderedSizes(values: string[], sizeOrder: string[]) {
   const options = uniqueOptions(values);
   const order = new Map(
-    sizeOrder.map((label, index) => [normalizeOption(label), index]),
+    (sizeOrder.length > 0 ? sizeOrder : STANDARD_APPAREL_SIZES).map(
+      (label, index) => [normalizeOption(label), index],
+    ),
   );
   return options.sort((left, right) => {
     const leftOrder = order.get(normalizeOption(left));
