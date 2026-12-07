@@ -1056,11 +1056,9 @@ test("Combo management to partial COD fulfillment works through the real browser
     await comboSizes(3).getByRole("button", { name: "M", exact: true }).click();
     await expect(comboItem(3).getByText("Navy", { exact: true })).toBeVisible();
 
-    // The half-zip goes in a different size and keeps its White.
+    // The half-zip goes in a different size and keeps its Red.
     await comboSizes(2).getByRole("button", { name: "L", exact: true }).click();
-    await expect(
-      comboItem(2).getByText("White", { exact: true }),
-    ).toBeVisible();
+    await expect(comboItem(2).getByText("Red", { exact: true })).toBeVisible();
     await expect(comboSizes(1).locator('[aria-pressed="true"]')).toHaveText(
       "M",
     );
@@ -1099,7 +1097,7 @@ test("Combo management to partial COD fulfillment works through the real browser
         },
         {
           componentId: halfZipComponent.id,
-          variantId: halfZip.variants.get("White/L")?.id,
+          variantId: halfZip.variants.get("Red/L")?.id,
         },
       ],
     });
@@ -1118,7 +1116,7 @@ test("Combo management to partial COD fulfillment works through the real browser
       customerPage.getByText(`${fullZip.name} · Navy · M`, { exact: true }),
     ).toHaveCount(2);
     await expect(
-      customerPage.getByText(`${halfZip.name} · White · L`, { exact: true }),
+      customerPage.getByText(`${halfZip.name} · Red · L`, { exact: true }),
     ).toBeVisible();
     await customerPage.goto("/checkout");
     await expect(customerPage).toHaveURL(/\/checkout$/);
@@ -1173,11 +1171,11 @@ test("Combo management to partial COD fulfillment works through the real browser
     expect(orderDetails.comboGroups[0].selections).toMatchObject([
       { selectionIndex: 0, variantId: fullZip.variants.get("Navy/M")?.id },
       { selectionIndex: 1, variantId: fullZip.variants.get("Navy/M")?.id },
-      { selectionIndex: 2, variantId: halfZip.variants.get("White/L")?.id },
+      { selectionIndex: 2, variantId: halfZip.variants.get("Red/L")?.id },
     ]);
     for (const variantId of [
       fullZip.variants.get("Navy/M")!.id,
-      halfZip.variants.get("White/L")!.id,
+      halfZip.variants.get("Red/L")!.id,
     ]) {
       const stockResponse = await page.request.get(
         `/api/v1/inventory/manage/${variantId}`,
@@ -1270,7 +1268,7 @@ test("Combo management to partial COD fulfillment works through the real browser
       .getByLabel(`Received quantity for Combo item 2: ${fullZip.name} Navy M`)
       .fill("1");
     await page
-      .getByLabel(`Received quantity for Combo item 3: ${halfZip.name} White L`)
+      .getByLabel(`Received quantity for Combo item 3: ${halfZip.name} Red L`)
       .fill("0");
     const partialOutcomeResponsePromise = page.waitForResponse(
       (response) =>
