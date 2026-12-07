@@ -2032,7 +2032,7 @@ export class PathaoService {
     providerOrderStatus: string | null,
     source: "status_sync" | "webhook",
   ): Promise<PathaoCancellationResult> {
-    if (booking.trackingProgress !== "booked") {
+    if (!isBeforePickup(booking)) {
       return { booking: null, blockedReason: "after_pickup" };
     }
     const released =
@@ -2373,6 +2373,31 @@ export function progressFromEvent(event: string): Progress | null {
   return Object.hasOwn(PATHAO_EVENT_PROGRESS, event)
     ? (PATHAO_EVENT_PROGRESS[event] ?? null)
     : null;
+}
+
+/**
+ * A cancelled consignment can release its Order only while the parcel is still
+ * with the merchant. Pathao's plain On_Hold can occur after pickup, so only the
+ * pickup-side hold (Pickup_On_Hold) counts as pre-pickup.
+ */
+export function isBeforePickup(
+  booking: Pick<
+    typeof pathaoBooking.$inferSelect,
+    "trackingProgress" | "providerOrderStatus"
+  >,
+): boolean {
+  if (
+    booking.trackingProgress === "booked" ||
+    booking.trackingProgress === "pickup_failed"
+  ) {
+    return true;
+  }
+  return (
+    booking.trackingProgress === "on_hold" &&
+    booking.providerOrderStatus !== null &&
+    normalizeStatus(booking.providerOrderStatus).replace(/^order/, "") ===
+      "pickuponhold"
+  );
 }
 
 function hasTerminalProgressRegression(

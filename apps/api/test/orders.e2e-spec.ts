@@ -5254,6 +5254,28 @@ describe("COD Orders and checkout", () => {
     });
     expect((await orderById(fixture.id))?.status).toBe("confirmed");
     expect((await stockFor(fixture.variantId)).quantityReserved).toBe(1);
+
+    provider.state.infoStatus = "pickup-cancelled";
+    const cancelled = await request(app.getHttpServer())
+      .post(`${managementPath}/sync-status`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send()
+      .expect(200);
+    expect(cancelled.body).toMatchObject({
+      status: "cancelled",
+      trackingProgress: "cancelled",
+      consignmentId,
+    });
+    const rebooked = await request(app.getHttpServer())
+      .post(`${managementPath}/book`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .set("Idempotency-Key", randomUUID())
+      .send()
+      .expect(201);
+    expect(rebooked.body).toMatchObject({ status: "booked" });
+    expect(rebooked.body.consignmentId).not.toBe(consignmentId);
   });
 
   it("books with the active default store and derives package data from the Order", async () => {
