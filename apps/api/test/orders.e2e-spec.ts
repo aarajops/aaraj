@@ -5278,6 +5278,69 @@ describe("COD Orders and checkout", () => {
     expect(rebooked.body.consignmentId).not.toBe(consignmentId);
   });
 
+  it("resets a Pathao booking on hold so the Order can be booked again", async () => {
+    const fixture = await createGuestOrder(1);
+    await confirmOrder(fixture.id);
+    const order = await orderById(fixture.id);
+    if (!order) throw new Error("Pathao reset Order fixture is missing.");
+    const provider = mockPathaoApi({ orderReference: order.reference });
+    const managementPath = `${API_V1_BASE_PATH}/delivery/pathao/manage/orders/${fixture.id}`;
+    const post = (action: string) =>
+      request(app.getHttpServer())
+        .post(`${managementPath}/${action}`)
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .set("Idempotency-Key", randomUUID())
+        .send();
+
+    const oldConsignmentId = (await post("book").expect(201)).body
+      .consignmentId as string;
+    provider.state.infoStatus = "Pickup_On_Hold";
+    await post("sync-status").expect(200);
+
+    const reset = await post("reset").expect(200);
+    expect(reset.body).toMatchObject({
+      status: "cancelled",
+      consignmentId: oldConsignmentId,
+    });
+    const rebooked = await post("book").expect(201);
+    expect(rebooked.body.consignmentId).not.toBe(oldConsignmentId);
+
+    const management = await request(app.getHttpServer())
+      .get(managementPath)
+      .set("Cookie", staff.cookie)
+      .expect(200);
+    expect(management.body.booking.consignmentId).toBe(
+      rebooked.body.consignmentId,
+    );
+    expect(management.body.history).toMatchObject([
+      { status: "cancelled", consignmentId: oldConsignmentId },
+    ]);
+
+    provider.state.infoStatus = "in-transit";
+    await post("sync-status").expect(200);
+    await post("reset").expect(409);
+
+    await request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/delivery/pathao/webhook`)
+      .set("Content-Type", "application/json")
+      .set("X-PATHAO-Signature", "pathao-test-webhook-secret")
+      .send({
+        event: "order.in-transit",
+        consignment_id: oldConsignmentId,
+        merchant_order_id: order.reference,
+        timestamp: "2026-10-10T01:00:00Z",
+        store_id: 101,
+      })
+      .expect(202);
+    await app.get(PathaoService).processPendingWebhooks();
+    const [webhook] = await database.db
+      .select({ processingState: pathaoWebhookInbox.processingState })
+      .from(pathaoWebhookInbox)
+      .where(eq(pathaoWebhookInbox.consignmentId, oldConsignmentId));
+    expect(webhook?.processingState).toBe("reconciliation_required");
+  });
+
   it("books with the active default store and derives package data from the Order", async () => {
     const fixture = await createGuestOrder(2, {
       instructions: "Call from the gate\nUse the east entrance",

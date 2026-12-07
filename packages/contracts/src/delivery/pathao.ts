@@ -127,6 +127,7 @@ export const PathaoBookingManagementSchema = z.strictObject({
   booking: PathaoBookingSchema.nullable(),
   claimStatus: PathaoBookingStatusSchema.nullable(),
   observations: z.array(PathaoWebhookObservationSchema).max(100),
+  history: z.array(PathaoBookingSchema).max(50).default([]),
 });
 export type PathaoBookingManagement = z.infer<
   typeof PathaoBookingManagementSchema

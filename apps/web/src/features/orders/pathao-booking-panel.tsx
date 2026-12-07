@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { RefreshCw, Truck } from "lucide-react";
+import { RefreshCw, RotateCcw, Truck } from "lucide-react";
 import {
   PATHAO_MINIMUM_ITEM_WEIGHT_KG,
   type Order,
@@ -16,9 +16,15 @@ import {
   getPathaoBooking,
   PathaoClientError,
   reconcilePathaoBooking,
+  resetPathaoBooking,
   syncPathaoBookingStatus,
   submitPathaoBooking,
 } from "./pathao-client";
+
+const dateTimeFormatter = new Intl.DateTimeFormat("en-BD", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
 
 export function PathaoBookingPanel({
   order,
@@ -52,11 +58,16 @@ export function PathaoBookingPanel({
     (total, line) => total + line.quantity,
     0,
   );
-  const booking = details?.booking ?? null;
+  const booking =
+    details?.booking?.status === "cancelled"
+      ? null
+      : (details?.booking ?? null);
+  const history = details?.history ?? [];
   const showPanel = Boolean(
     eligible ||
     order.courierHandoff?.deliveryProvider === "pathao" ||
     booking ||
+    history.length > 0 ||
     details?.claimStatus,
   );
   const canReconcile = [
@@ -124,11 +135,12 @@ export function PathaoBookingPanel({
     setError(null);
     try {
       const result = await submitPathaoBooking(order.id, activeCommand.id);
-      setDetails({
+      setDetails((current) => ({
         booking: result,
         claimStatus: result.status,
         observations: [],
-      });
+        history: current?.history ?? [],
+      }));
       onFulfillmentUpdated?.();
     } catch (reason) {
       const message =
@@ -162,11 +174,12 @@ export function PathaoBookingPanel({
         input,
         activeCommand.id,
       );
-      setDetails({
+      setDetails((current) => ({
         booking: result,
         claimStatus: result.status,
         observations: [],
-      });
+        history: current?.history ?? [],
+      }));
       onFulfillmentUpdated?.();
       setConsignmentId("");
       setReconciliationReason("");
@@ -182,16 +195,39 @@ export function PathaoBookingPanel({
     }
   }
 
+  async function resetBooking() {
+    setPending(true);
+    setError(null);
+    try {
+      await resetPathaoBooking(order.id);
+      command.current = null;
+      await refresh();
+    } catch (reason) {
+      const message =
+        reason instanceof Error
+          ? reason.message
+          : "The Pathao booking could not be reset.";
+      if (await refresh()) setError(message);
+    } finally {
+      setPending(false);
+    }
+  }
+
   async function syncStatus() {
     setPending(true);
     setError(null);
     try {
       const result = await syncPathaoBookingStatus(order.id);
       command.current = null;
+      if (result.status === "cancelled") {
+        await refresh();
+        return;
+      }
       setDetails((current) => ({
         booking: result,
-        claimStatus: result.status === "cancelled" ? null : result.status,
+        claimStatus: result.status,
         observations: current?.observations ?? [],
+        history: current?.history ?? [],
       }));
       onFulfillmentUpdated?.();
     } catch (reason) {
@@ -237,6 +273,7 @@ export function PathaoBookingPanel({
       {booking ? (
         <div className="grid gap-1 text-sm">
           <p className="font-medium">
+            {history.length > 0 && `V${history.length + 1} · `}
             {booking.status === "booked"
               ? humanizePathaoStatus(booking.trackingProgress)
               : humanize(booking.status)}
@@ -277,8 +314,20 @@ export function PathaoBookingPanel({
                 <RefreshCw aria-hidden="true" className="size-4" />
                 {pending ? "Syncing…" : "Sync status"}
               </Button>
+              {eligible && booking.trackingProgress === "on_hold" && (
+                <Button
+                  className="ml-2 w-fit"
+                  disabled={pending || loading}
+                  onClick={() => void resetBooking()}
+                  size="sm"
+                  variant="outline"
+                >
+                  <RotateCcw aria-hidden="true" className="size-4" />
+                  {pending ? "Resetting…" : "Reset booking"}
+                </Button>
+              )}
               {eligible &&
-                ["booked", "pickup_failed", "on_hold"].includes(
+                ["booked", "pickup_failed"].includes(
                   booking.trackingProgress,
                 ) && (
                   <p className="mt-2 text-muted-foreground">
@@ -308,6 +357,25 @@ export function PathaoBookingPanel({
         </div>
       ) : null}
 
+      {history.length > 0 && (
+        <div className="grid gap-1 border-t border-border pt-3 text-sm">
+          <p className="font-medium">Previous bookings</p>
+          {history.map((entry, index) => (
+            <p
+              className="flex flex-wrap justify-between gap-x-3 text-muted-foreground"
+              key={`${entry.consignmentId}-${entry.createdAt}`}
+            >
+              <span>
+                V{index + 1} · {entry.consignmentId ?? "No consignment"}
+              </span>
+              <span>
+                Closed {dateTimeFormatter.format(new Date(entry.updatedAt))}
+              </span>
+            </p>
+          ))}
+        </div>
+      )}
+
       {!booking && details?.claimStatus && (
         <p className="mt-4 text-sm text-destructive" role="status">
           Pathao booking: {humanize(details.claimStatus)}. Resolve its outcome
@@ -315,25 +383,22 @@ export function PathaoBookingPanel({
         </p>
       )}
 
-      {eligible &&
-        details &&
-        (!booking || booking.status === "cancelled") &&
-        !details.claimStatus && (
-          <div className="grid gap-2">
-            <p className="text-sm text-muted-foreground">
-              {itemQuantity} {itemQuantity === 1 ? "item" : "items"} ·{" "}
-              {PATHAO_MINIMUM_ITEM_WEIGHT_KG} kg minimum
-            </p>
-            <Button
-              className="w-full sm:w-fit"
-              disabled={pending}
-              onClick={() => void book()}
-            >
-              <Truck aria-hidden="true" className="size-4" />
-              {pending ? "Booking with Pathao…" : "Book order in Pathao"}
-            </Button>
-          </div>
-        )}
+      {eligible && details && !booking && !details.claimStatus && (
+        <div className="grid gap-2">
+          <p className="text-sm text-muted-foreground">
+            {itemQuantity} {itemQuantity === 1 ? "item" : "items"} ·{" "}
+            {PATHAO_MINIMUM_ITEM_WEIGHT_KG} kg minimum
+          </p>
+          <Button
+            className="w-full sm:w-fit"
+            disabled={pending}
+            onClick={() => void book()}
+          >
+            <Truck aria-hidden="true" className="size-4" />
+            {pending ? "Booking with Pathao…" : "Book order in Pathao"}
+          </Button>
+        </div>
+      )}
 
       {eligible && canReconcile && (
         <details className="rounded-xl border border-border p-4">

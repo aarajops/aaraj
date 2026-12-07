@@ -47,6 +47,18 @@ export async function syncPathaoBookingStatus(orderId: string) {
   return read(response, PathaoBookingSchema);
 }
 
+export async function resetPathaoBooking(orderId: string) {
+  const response = await fetch(
+    `${API_V1_BASE_PATH}/delivery/pathao/manage/orders/${encodeURIComponent(orderId)}/reset`,
+    {
+      method: "POST",
+      cache: "no-store",
+      credentials: "same-origin",
+    },
+  );
+  return read(response, PathaoBookingSchema);
+}
+
 export async function resolvePathaoWebhookIssue(
   eventId: string,
   input: PathaoWebhookResolutionInput,

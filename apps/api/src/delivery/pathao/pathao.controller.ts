@@ -75,6 +75,16 @@ export class PathaoManagementController {
     return this.pathao.syncManagementBookingStatus(orderId);
   }
 
+  @Post("orders/:orderId/reset")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(CookieMutationGuard)
+  resetBooking(
+    @Session() session: UserSession,
+    @Param("orderId", { schema: OrderIdSchema }) orderId: string,
+  ) {
+    return this.pathao.resetBooking(orderId, session.user.id);
+  }
+
   @Get("issues")
   @Header("Cache-Control", "no-store")
   getIssues(

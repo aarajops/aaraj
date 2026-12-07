@@ -383,6 +383,45 @@ export class PathaoService {
     return row ? toBooking(row) : null;
   }
 
+  async resetBooking(orderId: string, staffId: string): Promise<PathaoBooking> {
+    const booking = await this.findBooking(orderId);
+    if (booking?.status === "cancelled") return toBooking(booking);
+    if (!booking || booking.status !== "booked") {
+      throw new ConflictException(
+        "There is no active Pathao booking to reset.",
+        { errorCode: "PATHAO_BOOKING_NOT_RESETTABLE" },
+      );
+    }
+    return this.database.db.transaction(async (transaction) => {
+      const [current] = await transaction
+        .select()
+        .from(pathaoBooking)
+        .where(eq(pathaoBooking.id, booking.id))
+        .for("update")
+        .limit(1);
+      if (!current || current.status !== "booked") {
+        throw new ConflictException(
+          "The Pathao booking changed. Refresh and try again.",
+          { errorCode: "PATHAO_BOOKING_CHANGED" },
+        );
+      }
+      const result = await this.cancelBookingWithinTransaction(
+        transaction,
+        current,
+        current.providerOrderStatus,
+        "staff_reset",
+        staffId,
+      );
+      if (result.blockedReason) {
+        throw new ConflictException(
+          "Pathao already has the parcel, so this booking can't be reset.",
+          { errorCode: "PATHAO_RESET_AFTER_PICKUP_BLOCKED" },
+        );
+      }
+      return toBooking(result.booking);
+    });
+  }
+
   async syncManagementBookingStatus(orderId: string): Promise<PathaoBooking> {
     const booking = await this.findBooking(orderId);
     if (!booking || booking.status !== "booked" || !booking.consignmentId) {
@@ -564,15 +603,28 @@ export class PathaoService {
   async getManagementDetails(
     orderId: string,
   ): Promise<PathaoBookingManagement> {
-    const [booking, claimStatus] = await Promise.all([
+    const [booking, claimStatus, closed] = await Promise.all([
       this.findBooking(orderId),
       this.orders.getPathaoBookingClaimStatus(orderId),
+      this.database.db
+        .select()
+        .from(pathaoBooking)
+        .where(
+          and(
+            eq(pathaoBooking.orderId, orderId),
+            eq(pathaoBooking.status, "cancelled"),
+          ),
+        )
+        .orderBy(asc(pathaoBooking.createdAt), asc(pathaoBooking.id))
+        .limit(50),
     ]);
+    const history = closed.map(toBooking);
     if (!booking) {
       return {
         booking: null,
         claimStatus,
         observations: [],
+        history,
       };
     }
     const observations = await this.database.db
@@ -595,6 +647,7 @@ export class PathaoService {
       booking: toBooking(booking),
       claimStatus,
       observations: observations.map(toObservation),
+      history,
     });
   }
 
@@ -2030,7 +2083,8 @@ export class PathaoService {
     transaction: AuditTransaction,
     booking: typeof pathaoBooking.$inferSelect,
     providerOrderStatus: string | null,
-    source: "status_sync" | "webhook",
+    source: "status_sync" | "webhook" | "staff_reset",
+    staffId?: string,
   ): Promise<PathaoCancellationResult> {
     if (!isBeforePickup(booking)) {
       return { booking: null, blockedReason: "after_pickup" };
@@ -2058,19 +2112,30 @@ export class PathaoService {
       throw new Error("Pathao booking disappeared during cancellation.");
     }
 
-    await this.audit.append(transaction, {
-      actorType: "service",
-      eventType: "commerce.pathao_booking_cancelled",
-      subjectType: "order",
-      subjectId: booking.orderId,
-      occurredAt: cancelled.updatedAt,
-      reason: "Pathao confirmed cancellation before pickup.",
-      metadata: {
-        bookingId: booking.id,
-        consignmentId: booking.consignmentId,
-        source,
-      },
-    });
+    const metadata = {
+      bookingId: booking.id,
+      consignmentId: booking.consignmentId,
+      source,
+    };
+    if (staffId) {
+      await this.appendAudit(transaction, {
+        actorId: staffId,
+        eventType: "commerce.pathao_booking_reset",
+        orderId: booking.orderId,
+        reason: "Staff reset a Pathao booking held before pickup.",
+        metadata,
+      });
+    } else {
+      await this.audit.append(transaction, {
+        actorType: "service",
+        eventType: "commerce.pathao_booking_cancelled",
+        subjectType: "order",
+        subjectId: booking.orderId,
+        occurredAt: cancelled.updatedAt,
+        reason: "Pathao confirmed cancellation before pickup.",
+        metadata,
+      });
+    }
     return { booking: cancelled, blockedReason: null };
   }
 
