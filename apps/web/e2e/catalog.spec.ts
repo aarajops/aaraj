@@ -896,8 +896,17 @@ test("combo items are chosen one card at a time and the cart receives the chosen
   await expect(firstItem.getByText("Full Zip Jacket · Navy")).toBeVisible();
   await expect(secondItem.getByText("Half Zip Jacket · Black")).toBeVisible();
   await expect(page.getByRole("combobox")).toHaveCount(0);
-  // Color is picked automatically; there is no color picker.
-  await expect(page.getByRole("group", { name: /^Color for / })).toHaveCount(0);
+  const firstItemColors = firstItem.getByRole("group", {
+    name: "Color for item 1",
+  });
+  const secondItemColors = secondItem.getByRole("group", {
+    name: "Color for item 2",
+  });
+  // Colors are photo swatches when every color has its own product photo.
+  await expect(firstItemColors.locator("img")).toHaveCount(2);
+  await expect(
+    firstItemColors.getByRole("button", { name: "Navy" }),
+  ).toHaveAttribute("aria-pressed", "true");
   const firstItemSizes = firstItem.getByRole("group", {
     name: "Size for item 1",
   });
@@ -913,7 +922,12 @@ test("combo items are chosen one card at a time and the cart receives the chosen
 
   // Each item's size can change on its own and moves to a color in that size.
   await secondItemSizes.getByRole("button", { name: "L", exact: true }).click();
-  await expect(secondItem.getByText("Half Zip Jacket · Olive")).toBeVisible();
+  await expect(
+    secondItemColors.getByRole("button", { name: "Olive" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    secondItemColors.getByRole("button", { name: "Black" }),
+  ).toBeDisabled();
   await expect(firstItemSizes.locator('[aria-pressed="true"]')).toHaveText("M");
   await expect(page.getByText(/^Choose a (size|color) for /)).toHaveCount(0);
 
