@@ -4,7 +4,6 @@ import Image from "next/image";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import type {
   CatalogCombo,
-  CatalogComboThumbnail,
   CatalogComboVariantOption,
   CatalogPrice,
   CatalogSizeGuide,
@@ -305,15 +304,6 @@ export function ComboPurchase({
     );
   }
 
-  function chooseSlotColor(slotIndex: number, color: string) {
-    setSlots((current) =>
-      current.map((slot, index) => {
-        if (index !== slotIndex) return slot;
-        return index === slotIndex ? { ...slot, color } : slot;
-      }),
-    );
-  }
-
   /** Sets one item's size; other items keep their own. */
   function chooseSlotSize(slotIndex: number, size: string) {
     setSlots((current) =>
@@ -322,10 +312,7 @@ export function ComboPurchase({
         const style = styles.find(({ key }) => key === slot.styleKey);
         if (!style) return slot;
         const colors = colorsInSize(style, size);
-        // Keep the color when it comes in this size; otherwise ask again.
-        const color =
-          findOption(colors, slot.color) ??
-          (colors.length === 1 ? colors[0]! : "");
+        const color = findOption(colors, slot.color) ?? colors[0] ?? "";
         return { ...slot, size, color };
       }),
     );
@@ -468,206 +455,130 @@ export function ComboPurchase({
           )}
         </fieldset>
       ) : combo.selectionMode === "mix_sizes_and_colors" ? (
-        <div className="space-y-1">
-          {sizeGuide && (
-            <div className="flex justify-end">
-              <a
-                className="text-sm text-primary underline-offset-4 hover:underline"
-                href="#combo-size-guide"
+        <div className="space-y-3" ref={slotListRef}>
+          {slotItems.map(({ slot, style, component }, slotIndex) => {
+            if (!style) return null;
+            const itemNumber = slotIndex + 1;
+            const sizes = orderedSizes(
+              style.components.flatMap(({ variants }) =>
+                variants.map(({ sizeLabel }) => sizeLabel),
+              ),
+              sizeOrder,
+            );
+            const photo = getComponentThumbnail(
+              component ??
+                style.components.find(({ variants }) =>
+                  variants.some((variant) =>
+                    sameOption(variant.color, slot.color),
+                  ),
+                ) ??
+                style.components[0]!,
+              slot.color,
+            );
+            return (
+              <section
+                aria-label={`Item ${itemNumber} of ${combo.itemCount}`}
+                className="flex items-center gap-3"
+                data-slot-index={slotIndex}
+                key={slotIndex}
               >
-                Size chart
-              </a>
-            </div>
-          )}
-          <div className="space-y-3" ref={slotListRef}>
-            {slotItems.map(({ slot, style, component }, slotIndex) => {
-              if (!style) return null;
-              const itemNumber = slotIndex + 1;
-              // Sold-out colors are hidden; colors missing the size are dimmed.
-              const colors = availableColors(style);
-              const swatches = getColorSwatches(style, colors);
-              const sizes = orderedSizes(
-                style.components.flatMap(({ variants }) =>
-                  variants.map(({ sizeLabel }) => sizeLabel),
-                ),
-                sizeOrder,
-              );
-              const photo = getComponentThumbnail(
-                component ??
-                  style.components.find(({ variants }) =>
-                    variants.some((variant) =>
-                      sameOption(variant.color, slot.color),
-                    ),
-                  ) ??
-                  style.components[0]!,
-                slot.color,
-              );
-              return (
-                <section
-                  aria-label={`Item ${itemNumber} of ${combo.itemCount}`}
-                  className="flex items-center gap-3"
-                  data-slot-index={slotIndex}
-                  key={slotIndex}
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-3 rounded-lg bg-muted/50 p-2">
-                    <span className="relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-background">
-                      {photo ? (
-                        <Image
-                          alt=""
-                          className="object-contain"
-                          fill
-                          sizes="56px"
-                          src={photo.card.src}
-                        />
-                      ) : (
-                        <Package
-                          aria-hidden="true"
-                          className="size-5 text-muted-foreground"
-                        />
-                      )}
-                    </span>
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <div>
-                        {!stylesLocked && styles.length > 1 ? (
-                          <div
-                            className="min-w-0 flex-1"
-                            data-slot-step="product"
+                <div className="flex min-w-0 flex-1 items-center gap-3 rounded-lg bg-muted/50 p-2">
+                  <span className="relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-background">
+                    {photo ? (
+                      <Image
+                        alt=""
+                        className="object-contain"
+                        fill
+                        sizes="56px"
+                        src={photo.card.src}
+                      />
+                    ) : (
+                      <Package
+                        aria-hidden="true"
+                        className="size-5 text-muted-foreground"
+                      />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div>
+                      {!stylesLocked && styles.length > 1 ? (
+                        <div
+                          className="min-w-0 flex-1"
+                          data-slot-step="product"
+                        >
+                          <Select
+                            items={styles.map(({ key, name }) => ({
+                              label: name,
+                              value: key,
+                            }))}
+                            onValueChange={(value) => {
+                              if (typeof value === "string")
+                                chooseSlotStyle(slotIndex, value);
+                            }}
+                            value={style.key}
                           >
-                            <Select
-                              items={styles.map(({ key, name }) => ({
-                                label: name,
-                                value: key,
-                              }))}
-                              onValueChange={(value) => {
-                                if (typeof value === "string")
-                                  chooseSlotStyle(slotIndex, value);
-                              }}
-                              value={style.key}
+                            <SelectTrigger
+                              aria-label={`Product for item ${itemNumber}`}
+                              className="h-auto min-h-10 py-2 text-left font-medium"
                             >
-                              <SelectTrigger
-                                aria-label={`Product for item ${itemNumber}`}
-                                className="h-auto min-h-10 py-2 text-left font-medium"
-                              >
-                                <SelectValue className="line-clamp-2 whitespace-normal" />
-                              </SelectTrigger>
-                              <SelectContent
-                                alignItemWithTrigger={false}
-                                className="w-[var(--anchor-width)]"
-                              >
-                                {styles.map((option) => (
-                                  <SelectItem
-                                    className="[&>*]:whitespace-normal"
-                                    disabled={
-                                      availableColors(option).length === 0
-                                    }
-                                    key={option.key}
-                                    value={option.key}
-                                  >
-                                    {option.name}
-                                    {availableColors(option).length === 0 &&
-                                      " (Stock out)"}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        ) : (
-                          <p className="line-clamp-2 text-sm font-medium">
-                            {style.name}
-                            {slot.color && (
-                              <span className="font-normal text-muted-foreground">
-                                {` · ${slot.color}`}
-                              </span>
-                            )}
-                          </p>
-                        )}
-                        {isSlotReady(slotIndex) && (
-                          <span className="sr-only">
-                            Item {itemNumber} ready
-                          </span>
-                        )}
-                      </div>
-                      {colors.length > 1 && (
-                        <fieldset data-slot-step="color">
-                          <legend className="sr-only">
-                            Color for item {itemNumber}
-                          </legend>
-                          <div className="flex flex-wrap gap-2">
-                            {colors.map((color, colorIndex) => {
-                              const selected = sameOption(slot.color, color);
-                              const available =
-                                !slot.size ||
-                                colorsInSize(style, slot.size).some((option) =>
-                                  sameOption(option, color),
-                                );
-                              const swatch = swatches?.[colorIndex];
-                              return swatch ? (
-                                <button
-                                  aria-label={color}
-                                  aria-pressed={selected}
-                                  className={`relative size-8 overflow-hidden rounded-md border bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 ${selected ? "border-transparent ring-2 ring-primary ring-offset-2 ring-offset-background" : "border-border"}`}
-                                  disabled={!available && !selected}
-                                  key={color}
-                                  onClick={() =>
-                                    chooseSlotColor(slotIndex, color)
+                              <SelectValue className="line-clamp-2 whitespace-normal" />
+                            </SelectTrigger>
+                            <SelectContent
+                              alignItemWithTrigger={false}
+                              className="w-[var(--anchor-width)]"
+                            >
+                              {styles.map((option) => (
+                                <SelectItem
+                                  className="[&>*]:whitespace-normal"
+                                  disabled={
+                                    availableColors(option).length === 0
                                   }
-                                  title={color}
-                                  type="button"
+                                  key={option.key}
+                                  value={option.key}
                                 >
-                                  <Image
-                                    alt=""
-                                    className="object-contain"
-                                    fill
-                                    sizes="32px"
-                                    src={swatch.card.src}
-                                  />
-                                </button>
-                              ) : (
-                                <Button
-                                  aria-pressed={selected}
-                                  className={
-                                    available || selected
-                                      ? undefined
-                                      : "relative border-border/50 text-muted-foreground/50 disabled:opacity-100"
-                                  }
-                                  disabled={!available && !selected}
-                                  key={color}
-                                  onClick={() =>
-                                    chooseSlotColor(slotIndex, color)
-                                  }
-                                  size="sm"
-                                  type="button"
-                                  variant={selected ? "default" : "outline"}
-                                >
-                                  {color}
-                                  {!available && !selected && <StrikeThrough />}
-                                </Button>
-                              );
-                            })}
-                          </div>
-                        </fieldset>
+                                  {option.name}
+                                  {availableColors(option).length === 0 &&
+                                    " (Stock out)"}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          {slot.color && (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {slot.color}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="line-clamp-2 text-sm font-medium">
+                          {style.name}
+                          {slot.color && (
+                            <span className="font-normal text-muted-foreground">
+                              {` · ${slot.color}`}
+                            </span>
+                          )}
+                        </p>
+                      )}
+                      {isSlotReady(slotIndex) && (
+                        <span className="sr-only">Item {itemNumber} ready</span>
                       )}
                     </div>
                   </div>
-                  <fieldset className="w-26 shrink-0" data-slot-step="size">
-                    <legend className="sr-only">
-                      Size for item {itemNumber}
-                    </legend>
-                    <SizeButtons
-                      // Any color in this size counts; choosing it moves the
-                      // color if needed, so size and color never block each other.
-                      isAvailable={(size) =>
-                        colorsInSize(style, size).length > 0
-                      }
-                      onSelect={(size) => chooseSlotSize(slotIndex, size)}
-                      selected={slot.size}
-                      sizes={sizes}
-                    />
-                  </fieldset>
-                </section>
-              );
-            })}
-          </div>
+                </div>
+                <fieldset className="w-26 shrink-0" data-slot-step="size">
+                  <legend className="sr-only">
+                    Size for item {itemNumber}
+                  </legend>
+                  <SizeButtons
+                    isAvailable={(size) => colorsInSize(style, size).length > 0}
+                    onSelect={(size) => chooseSlotSize(slotIndex, size)}
+                    selected={slot.size}
+                    sizes={sizes}
+                  />
+                </fieldset>
+              </section>
+            );
+          })}
         </div>
       ) : (
         <>
@@ -938,10 +849,7 @@ export function ComboPurchase({
         </Button>
       )}
       {sizeGuide && (
-        <div
-          className="scroll-mt-24 border-t border-border pt-5"
-          id="combo-size-guide"
-        >
+        <div className="border-t border-border pt-5">
           <SizeGuideTable sizeGuide={sizeGuide} />
         </div>
       )}
@@ -1067,23 +975,6 @@ function colorsInSize(style: ComboStyle, size: string) {
       ),
     ),
   );
-}
-
-/**
- * Photo swatches for a style's colors, or null when the colors don't each have
- * their own photo (then plain color names are clearer).
- */
-function getColorSwatches(style: ComboStyle, colors: string[]) {
-  const swatches = colors.map((color) => {
-    const component = style.components.find(({ variants }) =>
-      variants.some((variant) => sameOption(variant.color, color)),
-    );
-    return component ? getComponentThumbnail(component, color) : undefined;
-  });
-  const sources = new Set(swatches.map((swatch) => swatch?.card.src));
-  return swatches.every(Boolean) && sources.size === colors.length
-    ? (swatches as CatalogComboThumbnail[])
-    : null;
 }
 
 function SizeButtons({
