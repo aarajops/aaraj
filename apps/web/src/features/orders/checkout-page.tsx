@@ -441,6 +441,17 @@ function SinglePageCheckout({
               >
                 <div>
                   <h2 className="text-xl font-semibold">Delivery details</h2>
+                  <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                    We save the details you enter here so our team can call you
+                    to help complete your order, even if you don&apos;t place
+                    it. Unfinished checkout details are deleted after 7 days.{" "}
+                    <Link
+                      className="underline underline-offset-4 hover:text-foreground"
+                      href="/privacy-policy"
+                    >
+                      Privacy Policy
+                    </Link>
+                  </p>
                 </div>
                 {checkoutError && (
                   <p
