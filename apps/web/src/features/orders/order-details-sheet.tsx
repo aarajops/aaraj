@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type SubmitEvent } from "react";
 import Link from "next/link";
-import { FileText, Plus, Trash2 } from "lucide-react";
+import { FileText, Pencil, Plus, Trash2 } from "lucide-react";
 import {
   MAX_CART_QUANTITY_PER_VARIANT,
   MAX_ORDER_LINES,
@@ -38,6 +38,7 @@ import {
   CatalogVariantSearch,
   type CatalogVariantSelection,
 } from "../catalog/catalog-variant-search";
+import { OrderComboEditor } from "./order-combo-editor";
 import { OrderStatusMenu } from "./order-status-menu";
 import {
   addOrderItem,
@@ -108,6 +109,10 @@ function OrderDetailsSheetContent({
   const [discountAmountBdt, setDiscountAmountBdt] = useState("");
   const [discountReason, setDiscountReason] = useState("");
   const [removeVariantId, setRemoveVariantId] = useState<string | null>(null);
+  const [editingComboGroupId, setEditingComboGroupId] = useState<string | null>(
+    null,
+  );
+  const [comboEditPending, setComboEditPending] = useState(false);
   const [orderEditPending, setOrderEditPending] = useState(false);
   const [orderEditError, setOrderEditError] = useState<string | null>(null);
   const [catalogSelection, setCatalogSelection] =
@@ -397,7 +402,9 @@ function OrderDetailsSheetContent({
                     orderEditPending ||
                     itemEditorOpen ||
                     removeVariantId !== null ||
-                    discountEditorOpen
+                    discountEditorOpen ||
+                    editingComboGroupId !== null ||
+                    comboEditPending
                   }
                   onSelect={(action) => {
                     if (action === "cancelled") {
@@ -642,10 +649,39 @@ function OrderDetailsSheetContent({
                           Sold as a complete set. · Qty {group.quantity}
                         </span>
                       </span>
-                      <span className="shrink-0 font-medium">
-                        {formatBdtPrice({
-                          amountBdt: getOrderComboBillableAmount(order, group),
-                        })}
+                      <span className="flex shrink-0 items-center gap-1">
+                        <span className="font-medium">
+                          {formatBdtPrice({
+                            amountBdt: getOrderComboBillableAmount(
+                              order,
+                              group,
+                            ),
+                          })}
+                        </span>
+                        {order.canEditCombos &&
+                          group.deliveryOutcome === "pending" &&
+                          group.acceptedComponents.length === 0 &&
+                          editingComboGroupId === null &&
+                          !itemEditorOpen &&
+                          !discountEditorOpen &&
+                          removeVariantId === null &&
+                          !cancelFormOpen && (
+                            <Button
+                              aria-label={`Change items in ${group.comboName}`}
+                              title={`Change items in ${group.comboName}`}
+                              className="text-muted-foreground"
+                              disabled={statusPending || orderEditPending}
+                              onClick={() => {
+                                setOrderEditError(null);
+                                setEditingComboGroupId(group.id);
+                              }}
+                              size="icon-sm"
+                              type="button"
+                              variant="ghost"
+                            >
+                              <Pencil aria-hidden="true" />
+                            </Button>
+                          )}
                       </span>
                     </div>
                     <ul className="ml-4 list-disc text-muted-foreground">
@@ -681,6 +717,26 @@ function OrderDetailsSheetContent({
                           .join(", ")}
                       </span>
                     )}
+                    {editingComboGroupId === group.id &&
+                      order.canEditCombos && (
+                        <OrderComboEditor
+                          disabled={statusPending || orderEditPending}
+                          group={group}
+                          onCancel={() => setEditingComboGroupId(null)}
+                          onPendingChange={setComboEditPending}
+                          onSaved={(updatedOrder) => {
+                            setDetails((current) =>
+                              current?.status === "success" &&
+                              current.orderId === updatedOrder.id
+                                ? { ...current, order: updatedOrder }
+                                : current,
+                            );
+                            setEditingComboGroupId(null);
+                            onFulfillmentUpdated();
+                          }}
+                          orderId={order.id}
+                        />
+                      )}
                   </li>
                 ))}
               </ul>
