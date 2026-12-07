@@ -178,7 +178,10 @@ export function ComboPurchase({
         ? stylesLocked
           ? `${incompleteLabel} is out of stock.`
           : `Choose another product for ${incompleteLabel}.`
-        : `Choose a ${nextSlotStep} for ${incompleteLabel}.`;
+        : // Color and size are both set, but another item took the last unit.
+          nextSlotStep === "color" && slots[firstIncompleteSlot]?.color
+          ? `Not enough stock for ${incompleteLabel} in this color and size.`
+          : `Choose a ${nextSlotStep} for ${incompleteLabel}.`;
   const selectedItems =
     combo.selectionMode === "fixed_combo"
       ? combo.components.flatMap((component) => {
@@ -311,15 +314,14 @@ export function ComboPurchase({
     );
   }
 
-  /** Sets an item's size; the first size picked also fills items without one. */
+  /** Sets one item's size; other items keep their own. */
   function chooseSlotSize(slotIndex: number, size: string) {
     setSlots((current) =>
       current.map((slot, index) => {
-        if (index !== slotIndex && slot.size) return slot;
+        if (index !== slotIndex) return slot;
         const style = styles.find(({ key }) => key === slot.styleKey);
         if (!style) return slot;
         const colors = colorsInSize(style, size);
-        if (index !== slotIndex && colors.length === 0) return slot;
         // Keep the color when it comes in this size; otherwise ask again.
         const color =
           findOption(colors, slot.color) ??
@@ -389,12 +391,12 @@ export function ComboPurchase({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-4">
+      <div className="space-y-2">
         {heading}
         <div
           aria-atomic="true"
           aria-live="polite"
-          className="shrink-0 text-right leading-tight"
+          className="flex flex-wrap items-baseline gap-x-3 gap-y-1"
         >
           <p className="text-xl font-semibold tracking-tight text-primary">
             {formatBdtPrice({ amountBdt: combo.price.amountBdt })}
@@ -848,7 +850,7 @@ export function ComboPurchase({
       <div className="grid grid-cols-2 gap-3">
         <Button
           className="w-full"
-          disabled={blocked || Boolean(error)}
+          disabled={blocked || (!isReady && Boolean(error))}
           onClick={() => void addSelectedCombo()}
           size="lg"
           type="button"
@@ -863,7 +865,7 @@ export function ComboPurchase({
         </Button>
         <Button
           className="w-full"
-          disabled={blocked || Boolean(error)}
+          disabled={blocked || (!isReady && Boolean(error))}
           onClick={() => void addSelectedCombo(true)}
           size="lg"
           type="button"
@@ -962,7 +964,7 @@ export function ComboPurchase({
         </div>
         <Button
           className="w-auto shrink-0"
-          disabled={blocked || Boolean(error)}
+          disabled={blocked || (!isReady && Boolean(error))}
           onClick={() => void addSelectedCombo(true)}
           size="lg"
           type="button"

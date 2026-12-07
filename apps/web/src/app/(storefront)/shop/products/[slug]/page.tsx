@@ -191,7 +191,7 @@ export default async function ProductPage({
             }`}
           >
             {product.productType === "combo" && product.combo ? (
-              // The combo row puts its live price beside the title.
+              // The combo block puts its live price under the title.
               <ComboPurchase
                 key={`${product.id}:${product.combo.revision}`}
                 heading={
