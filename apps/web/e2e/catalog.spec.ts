@@ -893,8 +893,8 @@ test("combo items are chosen one card at a time and the cart receives the chosen
   const secondItem = page.getByRole("region", { name: "Item 2 of 2" });
   // Each color is its own product in the catalog, but every item row shows
   // one style with that style's colors only, and no product dropdown.
-  await expect(firstItem.getByText("Full Zip Jacket · Navy")).toBeVisible();
-  await expect(secondItem.getByText("Half Zip Jacket · Black")).toBeVisible();
+  await expect(firstItem.getByText("Full Zip Jacket - Navy")).toBeVisible();
+  await expect(secondItem.getByText("Half Zip Jacket - Black")).toBeVisible();
   await expect(page.getByRole("combobox")).toHaveCount(0);
   const firstItemColors = firstItem.getByRole("group", {
     name: "Color for item 1",
