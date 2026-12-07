@@ -1842,7 +1842,10 @@ describe("COD Orders and checkout", () => {
     });
     expect(swapped.body.merchandiseGrossBdt).toBe(combo.priceBdt);
     expect(swapped.body.comboGroups[0].grossAmountBdt).toBe(combo.priceBdt);
-    expect((await stockFor(combo.variantIds[0]!)).quantityReserved).toBe(0);
+    expect(
+      (await stockFor(combo.componentSelections[0]!.variantId))
+        .quantityReserved,
+    ).toBe(0);
     expect(
       (await stockFor(combo.redSelections[0]!.variantId)).quantityReserved,
     ).toBe(1);
