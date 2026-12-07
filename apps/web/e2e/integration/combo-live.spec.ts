@@ -1021,10 +1021,6 @@ test("Combo management to partial COD fulfillment works through the real browser
 
     const comboItem = (number: number) =>
       customerPage.getByRole("region", { name: `Item ${number} of 3` });
-    const comboColors = (number: number) =>
-      comboItem(number).getByRole("group", {
-        name: `Color for item ${number}`,
-      });
     const comboSizes = (number: number) =>
       comboItem(number).getByRole("group", { name: `Size for item ${number}` });
     // Items start on different products: one of each style.
@@ -1035,8 +1031,8 @@ test("Combo management to partial COD fulfillment works through the real browser
       customerPage.getByText("Choose a size for item 1.").first(),
     ).toBeVisible();
     await expect(
-      comboColors(1).getByRole("button", { name: "Black" }),
-    ).toHaveAttribute("aria-pressed", "true");
+      comboItem(1).getByText("Black", { exact: true }),
+    ).toBeVisible();
     // Size S is seeded as sold out everywhere.
     await expect(
       comboSizes(1).getByRole("button", { name: "S", exact: true }),
@@ -1049,12 +1045,7 @@ test("Combo management to partial COD fulfillment works through the real browser
     ).toBeFocused();
     await comboSizes(1).getByRole("button", { name: "M", exact: true }).click();
     // Black M is sold out, so the full-zip moves to its only color in M.
-    await expect(
-      comboColors(1).getByRole("button", { name: "Black" }),
-    ).toBeDisabled();
-    await expect(
-      comboColors(1).getByRole("button", { name: "Navy" }),
-    ).toHaveAttribute("aria-pressed", "true");
+    await expect(comboItem(1).getByText("Navy", { exact: true })).toBeVisible();
     await expect(comboSizes(2).locator('[aria-pressed="true"]')).toHaveCount(0);
     await expect(comboSizes(3).locator('[aria-pressed="true"]')).toHaveCount(0);
 
@@ -1063,13 +1054,13 @@ test("Combo management to partial COD fulfillment works through the real browser
     await customerPage.getByRole("option", { name: fullZip.name }).click();
     await expect(comboItem(3).getByRole("combobox")).toHaveText(fullZip.name);
     await comboSizes(3).getByRole("button", { name: "M", exact: true }).click();
-    await expect(
-      comboColors(3).getByRole("button", { name: "Navy" }),
-    ).toHaveAttribute("aria-pressed", "true");
+    await expect(comboItem(3).getByText("Navy", { exact: true })).toBeVisible();
 
-    // The half-zip goes in a different size and color.
+    // The half-zip goes in a different size and keeps its White.
     await comboSizes(2).getByRole("button", { name: "L", exact: true }).click();
-    await comboColors(2).getByRole("button", { name: "White" }).click();
+    await expect(
+      comboItem(2).getByText("White", { exact: true }),
+    ).toBeVisible();
     await expect(comboSizes(1).locator('[aria-pressed="true"]')).toHaveText(
       "M",
     );
