@@ -13,13 +13,7 @@ import {
   getComboRegularPrice,
   MAX_CART_QUANTITY_PER_VARIANT,
 } from "@aaraj/contracts";
-import {
-  ArrowRight,
-  Banknote,
-  Check,
-  Package,
-  ShoppingCart,
-} from "lucide-react";
+import { ArrowRight, Check, Package, ShoppingCart } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { FieldDescription } from "@/components/ui/field";
@@ -840,10 +834,6 @@ export function ComboPurchase({
         </>
       )}
 
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Banknote aria-hidden="true" className="size-4" />
-        Cash on delivery: pay when your order arrives.
-      </p>
       <div className="grid grid-cols-2 gap-3">
         <Button
           className="w-full"
