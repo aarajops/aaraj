@@ -381,6 +381,17 @@ const comboFixtureProduct = {
         productId: "00000000-0000-4000-8000-000000000311",
         productName: "Full Zip Jacket - Navy",
         fixedColor: null,
+        thumbnails: [
+          {
+            color: null,
+            altText: "Full Zip Jacket - Navy product image",
+            card: {
+              src: `/api/v1/catalog/media/00000000-0000-4000-8000-000000000301/card/${mediaFixtureSha256}.webp`,
+              width: 1,
+              height: 1,
+            },
+          },
+        ],
         variants: [
           {
             variantId: "00000000-0000-4000-8000-000000000311",
@@ -398,6 +409,17 @@ const comboFixtureProduct = {
         productId: "00000000-0000-4000-8000-000000000312",
         productName: "Full Zip Jacket - Red",
         fixedColor: null,
+        thumbnails: [
+          {
+            color: null,
+            altText: "Full Zip Jacket - Red product image",
+            card: {
+              src: `/api/v1/catalog/media/00000000-0000-4000-8000-000000000305/card/${mediaFixtureSha256}.webp`,
+              width: 1,
+              height: 1,
+            },
+          },
+        ],
         variants: [
           {
             variantId: "00000000-0000-4000-8000-000000000312",
@@ -415,6 +437,17 @@ const comboFixtureProduct = {
         productId: "00000000-0000-4000-8000-000000000321",
         productName: "Half Zip Jacket - Black",
         fixedColor: null,
+        thumbnails: [
+          {
+            color: null,
+            altText: "Half Zip Jacket - Black product image",
+            card: {
+              src: `/api/v1/catalog/media/00000000-0000-4000-8000-000000000306/card/${mediaFixtureSha256}.webp`,
+              width: 1,
+              height: 1,
+            },
+          },
+        ],
         variants: [
           {
             variantId: "00000000-0000-4000-8000-000000000321",
@@ -432,6 +465,17 @@ const comboFixtureProduct = {
         productId: "00000000-0000-4000-8000-000000000322",
         productName: "Half Zip Jacket - Olive",
         fixedColor: null,
+        thumbnails: [
+          {
+            color: null,
+            altText: "Half Zip Jacket - Olive product image",
+            card: {
+              src: `/api/v1/catalog/media/00000000-0000-4000-8000-000000000302/card/${mediaFixtureSha256}.webp`,
+              width: 1,
+              height: 1,
+            },
+          },
+        ],
         variants: [
           {
             variantId: "00000000-0000-4000-8000-000000000322",
@@ -1669,7 +1713,10 @@ const server = createServer(async (request, response) => {
   }
 
   if (
-    [mediaFixturePath, mediaFixtureCardPath].includes(url.pathname) &&
+    // Any media id serves the fixture image, so combo swatches get distinct URLs.
+    new RegExp(
+      `^/api/v1/catalog/media/[0-9a-f-]{36}/(card|detail)/${mediaFixtureSha256}\\.webp$`,
+    ).test(url.pathname) &&
     method === "GET"
   ) {
     response.writeHead(200, {

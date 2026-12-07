@@ -1021,82 +1021,72 @@ test("Combo management to partial COD fulfillment works through the real browser
 
     await expect(
       customerPage.getByText(
-        "Choose a color and size for each of the 3 items.",
+        "Choose your size, then a color for each of the 3 items.",
       ),
     ).toBeVisible();
     const comboItem = (number: number) =>
       customerPage.getByRole("region", { name: `Item ${number} of 3` });
-    // Items start on different products: one of each, then wrap around.
+    const comboColors = (number: number) =>
+      comboItem(number).getByRole("group", {
+        name: `Color for item ${number}`,
+      });
+    // Items start on different products: one of each style.
     await expect(comboItem(1).getByRole("combobox")).toHaveText(fullZip.name);
     await expect(comboItem(2).getByRole("combobox")).toHaveText(halfZip.name);
     await expect(comboItem(3).getByRole("combobox")).toHaveText(hoodie.name);
     await expect(
-      customerPage.getByText("Choose a size for item 1.").first(),
+      customerPage.getByText("Choose your size.").first(),
     ).toBeVisible();
-
-    const firstItemColors = comboItem(1).getByRole("group", {
-      name: "Color for item 1",
-    });
-    const firstItemSizes = comboItem(1).getByRole("group", {
-      name: "Size for item 1",
-    });
     await expect(
-      firstItemColors.getByRole("button", { name: "Black" }),
+      comboColors(1).getByRole("button", { name: "Black" }),
     ).toHaveAttribute("aria-pressed", "true");
-    // Size S and Black M are seeded as sold out.
-    await expect(
-      firstItemSizes.getByRole("button", { name: "S", exact: true }),
-    ).toBeDisabled();
-    await expect(
-      firstItemSizes.getByRole("button", { name: "M", exact: true }),
-    ).toBeDisabled();
-    await expect(comboItem(1).getByText("Sold out")).toHaveCount(0);
 
+    // One size row serves the whole set; size S is seeded as sold out everywhere.
+    const sharedSize = customerPage.getByRole("group", { name: "Your size" });
+    await expect(
+      sharedSize.getByRole("button", { name: "S", exact: true }),
+    ).toBeDisabled();
     // An incomplete set keeps Add to cart usable and points to the next step.
     await customerPage.getByRole("button", { name: "Add to cart" }).click();
     await expect(
-      firstItemSizes.getByRole("button", { name: "L", exact: true }),
+      sharedSize.getByRole("button", { name: "M", exact: true }),
     ).toBeFocused();
-
-    await firstItemColors.getByRole("button", { name: "Navy" }).click();
-    // Choosing another size replaces the previous one instead of adding more.
-    await firstItemSizes
-      .getByRole("button", { name: "L", exact: true })
-      .click();
-    await firstItemSizes
-      .getByRole("button", { name: "M", exact: true })
-      .click();
-    await expect(firstItemSizes.locator('[aria-pressed="true"]')).toHaveText(
-      "M",
-    );
+    await sharedSize.getByRole("button", { name: "M", exact: true }).click();
+    // Black M is sold out, so the full-zip moves to its only color in M.
     await expect(
-      customerPage.getByText("Choose a size for item 2.").first(),
-    ).toBeVisible();
+      comboColors(1).getByRole("button", { name: "Black" }),
+    ).toBeDisabled();
+    await expect(
+      comboColors(1).getByRole("button", { name: "Navy" }),
+    ).toHaveAttribute("aria-pressed", "true");
 
-    await comboItem(2)
-      .getByRole("group", { name: "Color for item 2" })
-      .getByRole("button", { name: "White" })
-      .click();
-    await comboItem(2)
-      .getByRole("group", { name: "Size for item 2" })
-      .getByRole("button", { name: "L", exact: true })
-      .click();
     // Any item can switch product; this set takes a second full-zip.
     await comboItem(3).getByRole("combobox").click();
     await customerPage.getByRole("option", { name: fullZip.name }).click();
     await expect(comboItem(3).getByRole("combobox")).toHaveText(fullZip.name);
-    await comboItem(3)
-      .getByRole("group", { name: "Color for item 3" })
-      .getByRole("button", { name: "Navy" })
+    await comboColors(3).getByRole("button", { name: "Navy" }).click();
+
+    // The half-zip goes in a different size.
+    await customerPage
+      .getByRole("button", { name: "Different size for each item?" })
       .click();
-    await comboItem(3)
-      .getByRole("group", { name: "Size for item 3" })
-      .getByRole("button", { name: "M", exact: true })
+    await expect(sharedSize).toHaveCount(0);
+    await comboItem(2)
+      .getByRole("group", { name: "Size for item 2" })
+      .getByRole("button", { name: "L", exact: true })
       .click();
+    await comboColors(2).getByRole("button", { name: "White" }).click();
     await expect(customerPage.getByText("Item 3 ready")).toHaveCount(1);
-    await expect(customerPage.getByText(/Choose a size for item/)).toHaveCount(
-      0,
-    );
+    await expect(
+      customerPage.getByText(
+        /^Choose (your size|a (size|color) for item \d)\.$/,
+      ),
+    ).toHaveCount(0);
+    await expect(
+      customerPage.getByText(
+        `${fullZip.name} (Navy, M) + ${halfZip.name} (White, L) + ${fullZip.name} (Navy, M)`,
+      ),
+    ).toBeVisible();
     await expect(customerPage.getByText("Regular/Base price:")).toHaveCount(0);
     await expect(
       customerPage
