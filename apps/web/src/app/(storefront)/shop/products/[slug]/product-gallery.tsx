@@ -109,38 +109,40 @@ export function ProductGallery({
   return (
     <section className="flex min-w-0 flex-col-reverse gap-2 lg:flex-row lg:gap-3">
       {visibleImages.length > 1 && (
-        <ul
-          aria-label="Choose a product image"
-          className="no-scrollbar flex gap-3 overflow-x-auto pb-1 lg:max-h-96 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto"
-        >
-          {visibleImages.map((image, index) => (
-            <li className="shrink-0" key={image.id}>
-              <button
-                aria-label={`Show image ${index + 1}: ${image.altText}`}
-                aria-pressed={selectedImage.id === image.id}
-                className={`block aspect-square w-20 overflow-hidden rounded-md border bg-muted/30 outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 ${
-                  selectedImage.id === image.id
-                    ? "border-primary"
-                    : "border-border hover:border-foreground/40"
-                }`}
-                onClick={() =>
-                  setManualSelection({ selectionKey, imageId: image.id })
-                }
-                type="button"
-              >
-                <Image
-                  alt=""
-                  className="h-full w-full object-contain"
-                  height={image.card.height}
-                  loading="lazy"
-                  src={image.card.src}
-                  unoptimized
-                  width={image.card.width}
-                />
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="min-w-0 lg:relative lg:w-20 lg:shrink-0">
+          <ul
+            aria-label="Choose a product image"
+            className="no-scrollbar flex gap-3 overflow-x-auto pb-1 lg:absolute lg:inset-0 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:pb-0"
+          >
+            {visibleImages.map((image, index) => (
+              <li className="shrink-0" key={image.id}>
+                <button
+                  aria-label={`Show image ${index + 1}: ${image.altText}`}
+                  aria-pressed={selectedImage.id === image.id}
+                  className={`block aspect-square w-20 overflow-hidden rounded-md border bg-muted/30 outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 ${
+                    selectedImage.id === image.id
+                      ? "border-primary"
+                      : "border-border hover:border-foreground/40"
+                  }`}
+                  onClick={() =>
+                    setManualSelection({ selectionKey, imageId: image.id })
+                  }
+                  type="button"
+                >
+                  <Image
+                    alt=""
+                    className="h-full w-full object-contain"
+                    height={image.card.height}
+                    loading="lazy"
+                    src={image.card.src}
+                    unoptimized
+                    width={image.card.width}
+                  />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       <Carousel
         aria-label={`${productName} product images`}
