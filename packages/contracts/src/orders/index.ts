@@ -20,6 +20,7 @@ export type {
   ManualOrderPreview,
 } from "./manual-order.js";
 import {
+  CatalogComboSchema,
   CatalogComboSelectionModeSchema,
   MAX_COMBO_COMPONENTS,
 } from "../catalog/combos.js";
@@ -214,6 +215,32 @@ export type OrderComboFulfillmentOutcomeInput = z.infer<
   typeof OrderComboFulfillmentOutcomeInputSchema
 >;
 
+const OrderComboSelectionChoiceSchema = z.strictObject({
+  componentId: z.uuid(),
+  variantId: z.uuid(),
+});
+
+export const OrderComboSelectionsUpdateInputSchema = z.strictObject({
+  expectedVariantIds: z.array(z.uuid()).min(2).max(MAX_COMBO_COMPONENTS),
+  selections: z
+    .array(OrderComboSelectionChoiceSchema)
+    .min(2)
+    .max(MAX_COMBO_COMPONENTS),
+});
+export type OrderComboSelectionsUpdateInput = z.infer<
+  typeof OrderComboSelectionsUpdateInputSchema
+>;
+
+/**
+ * The combo's current options for swapping items in an existing Order group.
+ * Availability already counts the units this group holds as free to reuse.
+ */
+export const OrderComboEditOptionsSchema = z.strictObject({
+  groupId: z.uuid(),
+  combo: CatalogComboSchema,
+});
+export type OrderComboEditOptions = z.infer<typeof OrderComboEditOptionsSchema>;
+
 export const OrderCollectionInputSchema = z.strictObject({
   collectedAmountBdt: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   reason: z.string().trim().min(3).max(500),
@@ -366,6 +393,7 @@ export const OrderManagementDetailSchema = OrderSchema.extend({
   availableStatusActions: z.array(OrderStatusActionSchema),
   canEditItems: z.boolean().default(false),
   canEditDiscount: z.boolean().default(false),
+  canEditCombos: z.boolean().default(false),
 });
 export type OrderManagementDetail = z.infer<typeof OrderManagementDetailSchema>;
 

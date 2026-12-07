@@ -32,6 +32,9 @@ import {
   type CreateOrderInput,
   type OrderItemAddInput,
   type OrderManualDiscountUpdateInput,
+  type OrderComboSelectionsUpdateInput,
+  type OrderComboEditOptions,
+  type CatalogCombo,
   type Order,
   type OrderManagementDetail,
   type OrderAddress,
@@ -71,6 +74,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { CartService, type CartQuoteOwner } from "../cart/cart.service.js";
+import { assertComboSelections } from "../catalog/catalog-combo.helpers.js";
 import { user } from "../auth/auth-schema.js";
 import { lockCartOwner } from "../cart/cart-owner-lock.js";
 import {
@@ -2029,6 +2033,8 @@ export class OrdersService implements OrdersPathaoPort {
       ),
       canEditItems: canEditPricing && order.comboGroups.length === 0,
       canEditDiscount: canEditPricing && order.comboGroups.length === 0,
+      canEditCombos:
+        canEditPricing && order.comboGroups.some(isComboGroupEditable),
     });
   }
 
@@ -2591,6 +2597,372 @@ export class OrdersService implements OrdersPathaoPort {
     });
 
     return this.getManagementDetail(orderId);
+  }
+
+  async getComboEditOptions(
+    orderId: string,
+    groupId: string,
+  ): Promise<OrderComboEditOptions> {
+    return this.database.db.transaction(async (transaction) => {
+      const [group] = await transaction
+        .select({
+          id: orderComboGroup.id,
+          comboProductId: orderComboGroup.comboProductId,
+          quantity: orderComboGroup.quantity,
+          selections: orderComboGroup.selections,
+        })
+        .from(orderComboGroup)
+        .where(
+          and(
+            eq(orderComboGroup.id, groupId),
+            eq(orderComboGroup.orderId, orderId),
+          ),
+        )
+        .limit(1);
+      if (!group) throw orderComboGroupNotFound();
+      const current = await this.loadEditableCombo(
+        transaction,
+        group.comboProductId,
+      );
+      const storedSelections = OrderComboGroupSchema.shape.selections.parse(
+        group.selections,
+      );
+      return {
+        groupId: group.id,
+        combo: freeComboGroupStock(
+          current.combo,
+          storedSelections,
+          group.quantity,
+        ),
+      };
+    });
+  }
+
+  async updateComboSelections(
+    orderId: string,
+    groupId: string,
+    staffId: string,
+    input: OrderComboSelectionsUpdateInput,
+  ): Promise<OrderManagementDetail> {
+    await this.database.db.transaction(async (transaction) => {
+      const [row] = await transaction
+        .select({
+          id: customerOrder.id,
+          status: customerOrder.status,
+          fulfillmentStatus: customerOrder.fulfillmentStatus,
+          collectionStatus: customerOrder.collectionStatus,
+          collectedAmountBdt: customerOrder.collectedAmountBdt,
+          merchandiseGrossBdt: customerOrder.merchandiseGrossBdt,
+          manualDiscountBdt: customerOrder.manualDiscountBdt,
+          deliveryAmountBdt: customerOrder.deliveryAmountBdt,
+          reservationId: customerOrder.reservationId,
+          totalBdt: customerOrder.totalBdt,
+          codAmountDueBdt: customerOrder.codAmountDueBdt,
+        })
+        .from(customerOrder)
+        .where(eq(customerOrder.id, orderId))
+        .for("update")
+        .limit(1);
+      if (!row) throw orderNotFound();
+
+      const [pathaoClaim] = await transaction
+        .select({ orderId: orderPathaoBookingClaim.orderId })
+        .from(orderPathaoBookingClaim)
+        .where(eq(orderPathaoBookingClaim.orderId, row.id))
+        .for("update")
+        .limit(1);
+      if (pathaoClaim) {
+        throw new ConflictException(
+          "Items cannot be changed while a Pathao consignment exists for this Order.",
+          { errorCode: "ORDER_PATHAO_BOOKING_BLOCKS_ITEM_EDIT" },
+        );
+      }
+      if (!canEditOrderPricing(row, false)) {
+        throw new ConflictException(
+          "Only pending or confirmed, unbooked Orders with an uncollected COD amount can have items changed.",
+          { errorCode: "ORDER_ITEMS_NOT_EDITABLE" },
+        );
+      }
+
+      const [group] = await transaction
+        .select()
+        .from(orderComboGroup)
+        .where(
+          and(
+            eq(orderComboGroup.id, groupId),
+            eq(orderComboGroup.orderId, row.id),
+          ),
+        )
+        .for("update")
+        .limit(1);
+      if (!group) throw orderComboGroupNotFound();
+      const storedSelections = OrderComboGroupSchema.shape.selections.parse(
+        group.selections,
+      );
+      if (
+        !isComboGroupEditable({
+          deliveryOutcome: group.deliveryOutcome,
+          acceptedComponents: group.acceptedComponents,
+        })
+      ) {
+        throw new ConflictException(
+          "Combo items cannot be changed after a delivery outcome is recorded.",
+          { errorCode: "ORDER_COMBO_NOT_EDITABLE" },
+        );
+      }
+      if (
+        input.expectedVariantIds.length !== storedSelections.length ||
+        storedSelections.some(
+          (selection, index) =>
+            selection.variantId !== input.expectedVariantIds[index],
+        )
+      ) {
+        throw new ConflictException(
+          "The combo items changed. Refresh the Order before trying again.",
+          { errorCode: "ORDER_COMBO_ITEMS_CHANGED" },
+        );
+      }
+
+      const current = await this.loadEditableCombo(
+        transaction,
+        group.comboProductId,
+      );
+      const validated = assertComboSelections(
+        freeComboGroupStock(current.combo, storedSelections, group.quantity),
+        input.selections,
+        group.quantity,
+      );
+      if (validated.length !== storedSelections.length) {
+        throw new UnprocessableEntityException(
+          "This combo now has a different number of items. Cancel and re-create the Order to use the new combo.",
+          { errorCode: "ORDER_COMBO_ITEM_COUNT_CHANGED" },
+        );
+      }
+      if (
+        current.revision === group.comboRevision &&
+        validated.every(
+          (selection, index) =>
+            selection.variantId === storedSelections[index]?.variantId &&
+            selection.componentId === storedSelections[index]?.componentId,
+        )
+      ) {
+        return;
+      }
+
+      const newVariantIds = [
+        ...new Set(validated.map(({ variantId }) => variantId)),
+      ];
+      const variants =
+        await this.catalog.findPurchasableVariantsWithinTransaction(
+          transaction,
+          newVariantIds,
+        );
+      const variantById = new Map(
+        variants.map((variant) => [variant.variantId, variant]),
+      );
+      const nextSelections = validated.map((selection) => {
+        const variant = variantById.get(selection.variantId);
+        if (!variant) {
+          throw new UnprocessableEntityException(
+            "A selected combo variant is no longer available.",
+            { errorCode: "COMBO_VARIANT_UNAVAILABLE" },
+          );
+        }
+        return {
+          componentId: selection.componentId,
+          selectionIndex: selection.selectionIndex,
+          variantId: variant.variantId,
+          productName: variant.name,
+          color: variant.color,
+          sizeLabel: variant.sizeLabel,
+          unitPriceBdt: variant.unitPriceBdt,
+          compareAtPriceBdt: variant.compareAtPriceBdt,
+        };
+      });
+
+      // Order lines and held reservation lines are append-only in the database:
+      // a line's variant can't change and a reservation line can't shrink. So
+      // release the old items' variants in full, replace the combo lines, then
+      // reserve the resulting quantities again (which rechecks stock).
+      const orderLines = await transaction
+        .select({
+          id: customerOrderLine.id,
+          comboGroupId: customerOrderLine.comboGroupId,
+          variantId: customerOrderLine.variantId,
+          quantity: customerOrderLine.quantity,
+          unitPriceBdt: customerOrderLine.unitPriceBdt,
+          grossAmountBdt: customerOrderLine.grossAmountBdt,
+          productSnapshot: customerOrderLine.productSnapshot,
+        })
+        .from(customerOrderLine)
+        .where(eq(customerOrderLine.orderId, row.id))
+        .for("update");
+      const lineForSelection = matchComboLinesToSelections(
+        orderLines.filter(({ comboGroupId }) => comboGroupId === group.id),
+        storedSelections,
+      );
+      const orderQuantityByVariant = sumQuantitiesByVariant(orderLines);
+      const previousGroupQuantityByVariant =
+        sumQuantitiesByVariant(lineForSelection);
+      const nextGroupQuantityByVariant = sumQuantitiesByVariant(
+        nextSelections.map((selection, index) => ({
+          variantId: selection.variantId,
+          quantity: lineForSelection[index]!.quantity,
+        })),
+      );
+      const releasedVariantIds = [...previousGroupQuantityByVariant.keys()];
+      await this.inventory.releaseLinesWithinTransaction(transaction, {
+        commandId: randomUUID(),
+        reservationId: row.reservationId,
+        lines: releasedVariantIds.map((variantId) => ({
+          variantId,
+          quantity: orderQuantityByVariant.get(variantId)!,
+        })),
+      });
+
+      await transaction.insert(customerOrderLine).values(
+        nextSelections.map((selection, index) => {
+          const previous = lineForSelection[index]!;
+          return {
+            orderId: row.id,
+            comboGroupId: group.id,
+            variantId: selection.variantId,
+            acceptedQuantity: null,
+            quantity: previous.quantity,
+            unitPriceBdt: previous.unitPriceBdt,
+            grossAmountBdt: previous.grossAmountBdt,
+            productSnapshot: {
+              productName: selection.productName,
+              color: selection.color,
+              sizeLabel: selection.sizeLabel,
+              compareAtPriceBdt: selection.compareAtPriceBdt,
+              selectionIndex: selection.selectionIndex,
+            },
+          };
+        }),
+      );
+      const removedLines = await transaction
+        .delete(customerOrderLine)
+        .where(
+          inArray(
+            customerOrderLine.id,
+            lineForSelection.map(({ id }) => id),
+          ),
+        )
+        .returning({ id: customerOrderLine.id });
+      if (removedLines.length !== lineForSelection.length) {
+        throw new ConflictException(
+          "The combo items changed before they could be updated.",
+          { errorCode: "ORDER_COMBO_ITEMS_CHANGED" },
+        );
+      }
+
+      const reserveLines = [
+        ...new Set([
+          ...releasedVariantIds,
+          ...nextGroupQuantityByVariant.keys(),
+        ]),
+      ].flatMap((variantId) => {
+        const nextGroupQuantity =
+          nextGroupQuantityByVariant.get(variantId) ?? 0;
+        const quantity = previousGroupQuantityByVariant.has(variantId)
+          ? orderQuantityByVariant.get(variantId)! -
+            previousGroupQuantityByVariant.get(variantId)! +
+            nextGroupQuantity
+          : nextGroupQuantity;
+        return quantity > 0 ? [{ variantId, quantity }] : [];
+      });
+      if (reserveLines.length > 0) {
+        const reservation = await this.inventory.extendWithinTransaction(
+          transaction,
+          {
+            commandId: randomUUID(),
+            reservationId: row.reservationId,
+            lines: reserveLines,
+          },
+        );
+        if (reservation.status !== "held") {
+          throw new ConflictException(
+            "The Order stock reservation is no longer active.",
+            { errorCode: "ORDER_RESERVATION_NOT_HELD" },
+          );
+        }
+      }
+
+      const [updatedGroup] = await transaction
+        .update(orderComboGroup)
+        .set({
+          selections: nextSelections,
+          comboRevision: current.revision,
+          updatedAt: sql`clock_timestamp()`,
+        })
+        .where(
+          and(
+            eq(orderComboGroup.id, group.id),
+            eq(orderComboGroup.deliveryOutcome, "pending"),
+          ),
+        )
+        .returning({ id: orderComboGroup.id });
+      if (!updatedGroup) {
+        throw new ConflictException(
+          "The combo changed before its items could be updated.",
+          { errorCode: "ORDER_COMBO_ITEMS_CHANGED" },
+        );
+      }
+
+      const [updated] = await transaction
+        .update(customerOrder)
+        .set({ updatedAt: sql`clock_timestamp()` })
+        .where(eq(customerOrder.id, row.id))
+        .returning({ updatedAt: customerOrder.updatedAt });
+      if (!updated?.updatedAt) {
+        throw new ConflictException(
+          "The Order changed before the combo items could be updated.",
+          { errorCode: "ORDER_ITEMS_UPDATE_CONFLICT" },
+        );
+      }
+
+      await this.audit.append(transaction, {
+        actorType: "user",
+        actorId: staffId,
+        eventType: "commerce.cod_order_combo_items_changed",
+        subjectType: "order",
+        subjectId: row.id,
+        occurredAt: updated.updatedAt,
+        reason: "Staff changed the items in an Order combo.",
+        metadata: {
+          comboGroupId: group.id,
+          comboProductId: group.comboProductId,
+          previousComboRevision: group.comboRevision,
+          comboRevision: current.revision,
+          comboUnitPriceBdt: group.unitPriceBdt,
+          previousVariantIds: storedSelections.map(
+            ({ variantId }) => variantId,
+          ),
+          variantIds: nextSelections.map(({ variantId }) => variantId),
+          reservationId: row.reservationId,
+        },
+      });
+    });
+
+    return this.getManagementDetail(orderId);
+  }
+
+  private async loadEditableCombo(
+    transaction: AuditTransaction,
+    comboProductId: string,
+  ) {
+    const [current] = await this.catalog.findPurchasableCombosWithinTransaction(
+      transaction,
+      [comboProductId],
+    );
+    if (!current) {
+      throw new UnprocessableEntityException(
+        "This combo is no longer published, so its items cannot be changed.",
+        { errorCode: "ORDER_COMBO_UNAVAILABLE" },
+      );
+    }
+    return current;
   }
 
   async getPathaoBookingSnapshot(
@@ -4877,6 +5249,100 @@ async function hasOrderComboGroups(
     .where(eq(orderComboGroup.orderId, orderId))
     .limit(1);
   return Boolean(group);
+}
+
+type StoredComboSelection =
+  OrderManagementDetail["comboGroups"][number]["selections"][number];
+
+function isComboGroupEditable(group: {
+  deliveryOutcome: string;
+  acceptedComponents: readonly unknown[];
+}): boolean {
+  return (
+    group.deliveryOutcome === "pending" && group.acceptedComponents.length === 0
+  );
+}
+
+/** Counts the units this Order group already holds as available to reuse. */
+function freeComboGroupStock(
+  combo: CatalogCombo,
+  selections: readonly StoredComboSelection[],
+  groupQuantity: number,
+): CatalogCombo {
+  const heldByVariant = new Map<string, number>();
+  for (const { variantId } of selections) {
+    heldByVariant.set(
+      variantId,
+      (heldByVariant.get(variantId) ?? 0) + groupQuantity,
+    );
+  }
+  return {
+    ...combo,
+    components: combo.components.map((component) => ({
+      ...component,
+      variants: component.variants.map((variant) => {
+        const availableQuantity =
+          variant.availableQuantity +
+          (heldByVariant.get(variant.variantId) ?? 0);
+        return {
+          ...variant,
+          availableQuantity,
+          inStock: availableQuantity > 0,
+        };
+      }),
+    })),
+  };
+}
+
+function matchComboLinesToSelections<
+  Line extends { id: string; variantId: string; productSnapshot: unknown },
+>(lines: readonly Line[], selections: readonly StoredComboSelection[]): Line[] {
+  const remaining = [...lines];
+  const matched = selections.map((selection, index) => {
+    const selectionIndex = selection.selectionIndex ?? index;
+    let position = remaining.findIndex(
+      (line) =>
+        snapshotSelectionIndex(line.productSnapshot) === selectionIndex &&
+        line.variantId === selection.variantId,
+    );
+    if (position === -1) {
+      position = remaining.findIndex(
+        (line) =>
+          snapshotSelectionIndex(line.productSnapshot) === undefined &&
+          line.variantId === selection.variantId,
+      );
+    }
+    if (position === -1) {
+      throw new Error("The Order combo lines do not match its selections.");
+    }
+    return remaining.splice(position, 1)[0]!;
+  });
+  if (remaining.length > 0) {
+    throw new Error("The Order combo lines do not match its selections.");
+  }
+  return matched;
+}
+
+function sumQuantitiesByVariant(
+  lines: readonly { variantId: string; quantity: number }[],
+): Map<string, number> {
+  const quantities = new Map<string, number>();
+  for (const { variantId, quantity } of lines) {
+    quantities.set(variantId, (quantities.get(variantId) ?? 0) + quantity);
+  }
+  return quantities;
+}
+
+function snapshotSelectionIndex(snapshot: unknown): number | undefined {
+  if (typeof snapshot !== "object" || snapshot === null) return undefined;
+  const value = (snapshot as { selectionIndex?: unknown }).selectionIndex;
+  return typeof value === "number" ? value : undefined;
+}
+
+function orderComboGroupNotFound(): NotFoundException {
+  return new NotFoundException("Order combo not found.", {
+    errorCode: "ORDER_COMBO_NOT_FOUND",
+  });
 }
 
 function orderNotFound(): NotFoundException {

@@ -31,6 +31,7 @@ import {
   OrderItemAddInputSchema,
   OrderItemRemoveQuerySchema,
   OrderManualDiscountUpdateInputSchema,
+  OrderComboSelectionsUpdateInputSchema,
   OrderCollectionInputSchema,
   OrderDispatchCommandIdSchema,
   OrderDispatchInputSchema,
@@ -46,6 +47,7 @@ import {
   type OrderItemAddInput,
   type OrderItemRemoveQuery,
   type OrderManualDiscountUpdateInput,
+  type OrderComboSelectionsUpdateInput,
   type OrderCollectionInput,
   type OrderDispatchInput,
   type OrderFulfillmentOutcomeInput,
@@ -279,6 +281,37 @@ export class OrdersController {
     input: OrderManualDiscountUpdateInput,
   ) {
     return this.orders.updateManualDiscount(orderId, session.user.id, input);
+  }
+
+  @Get("manage/:orderId/combos/:groupId/options")
+  @ApiCookieAuth()
+  @Header("Cache-Control", "no-store")
+  @Can(OrdersPolicy, "manage")
+  getComboEditOptions(
+    @Param("orderId", { schema: OrderIdSchema }) orderId: string,
+    @Param("groupId", { schema: OrderIdSchema }) groupId: string,
+  ) {
+    return this.orders.getComboEditOptions(orderId, groupId);
+  }
+
+  @Patch("manage/:orderId/combos/:groupId/selections")
+  @ApiCookieAuth()
+  @Header("Cache-Control", "no-store")
+  @Can(OrdersPolicy, "manage")
+  @UseGuards(CookieMutationGuard)
+  updateComboSelections(
+    @Session() session: UserSession,
+    @Param("orderId", { schema: OrderIdSchema }) orderId: string,
+    @Param("groupId", { schema: OrderIdSchema }) groupId: string,
+    @Body({ schema: OrderComboSelectionsUpdateInputSchema })
+    input: OrderComboSelectionsUpdateInput,
+  ) {
+    return this.orders.updateComboSelections(
+      orderId,
+      groupId,
+      session.user.id,
+      input,
+    );
   }
 
   @Patch("manage/:orderId/status")
