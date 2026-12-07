@@ -10,6 +10,7 @@ export default defineConfig({
     "admin-datatables.spec.ts",
     "analytics.spec.ts",
     "catalog.spec.ts",
+    "legal.spec.ts",
     "orders.spec.ts",
   ],
   fullyParallel: false,

@@ -108,9 +108,25 @@ export async function StoreFooter() {
           </section>
         )}
       </div>
-      <div className="border-t border-border px-5 py-4 text-center text-sm text-muted-foreground">
-        Copyright © {new Date().getFullYear()} {settings.siteName}. All rights
-        reserved.
+      <div className="grid gap-2 border-t border-border px-5 py-4 text-center text-sm text-muted-foreground">
+        {/* Site disclosure recommended by Microsoft:
+            https://learn.microsoft.com/en-us/clarity/setup-and-installation/privacy-disclosure */}
+        <p className="mx-auto max-w-3xl text-xs leading-5">
+          We improve our website by using Microsoft Clarity to see how you use
+          it. By using our site, you agree that we and Microsoft can collect and
+          use this data. Our{" "}
+          <StorefrontLink
+            className="underline underline-offset-4 hover:text-foreground"
+            href="/privacy-policy"
+          >
+            Privacy Policy
+          </StorefrontLink>{" "}
+          has more details.
+        </p>
+        <p>
+          Copyright © {new Date().getFullYear()} {settings.siteName}. All rights
+          reserved.
+        </p>
       </div>
     </footer>
   );

@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { MAX_PUBLIC_CATALOG_PAGE_SIZE } from "@aaraj/contracts";
 import { getPublishedProducts } from "@/features/catalog/catalog-queries";
+import { legalPages } from "@/features/legal/legal-page";
 import { getStorefrontOrigin } from "@/lib/storefront-origin";
 
 const MAX_SITEMAP_URLS = 50_000;
@@ -11,6 +12,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const origin = getStorefrontOrigin();
   const entries: MetadataRoute.Sitemap = [
     { url: new URL("/", origin).toString() },
+    ...legalPages.map(({ href }) => ({
+      url: new URL(href, origin).toString(),
+    })),
   ];
   const seenCategorySlugs = new Set<string>();
   const seenSlugs = new Set<string>();
