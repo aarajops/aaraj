@@ -8,6 +8,8 @@ const trackingHosts = {
   googleStatic: "https://gstatic.com https://*.gstatic.com",
   meta: "https://facebook.com https://*.facebook.com https://facebook.net https://*.facebook.net https://fbcdn.net https://*.fbcdn.net",
   stape: "https://in.stape.io https://*.in.stape.io",
+  // https://learn.microsoft.com/en-us/clarity/setup-and-installation/clarity-csp
+  clarity: "https://*.clarity.ms https://c.bing.com",
   helperCdn:
     "https://jsdelivr.net https://*.jsdelivr.net https://unpkg.com https://*.unpkg.com",
 };
@@ -40,6 +42,7 @@ export function proxy(request: NextRequest) {
         trackingHosts.meta,
         trackingHosts.stape,
         trackingHosts.helperCdn,
+        trackingHosts.clarity,
       ),
     )}`,
     `style-src 'self' ${
@@ -62,6 +65,7 @@ export function proxy(request: NextRequest) {
         trackingHosts.googleStatic,
         trackingHosts.stape,
         trackingHosts.meta,
+        trackingHosts.clarity,
       ),
     )}`,
     `connect-src 'self'${storefrontOnly(
@@ -71,6 +75,7 @@ export function proxy(request: NextRequest) {
         trackingHosts.google,
         trackingHosts.stape,
         trackingHosts.meta,
+        trackingHosts.clarity,
       ),
     )}`,
     `font-src 'self'${storefrontOnly(

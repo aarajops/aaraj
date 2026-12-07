@@ -17,6 +17,7 @@ test("localhost E2E keeps the live GTM container disabled", async ({
   expect(contentSecurityPolicy).not.toContain("googletagmanager.com");
   expect(contentSecurityPolicy).not.toContain("google-analytics.com");
   expect(contentSecurityPolicy).not.toContain("in.stape.io");
+  expect(contentSecurityPolicy).not.toContain("clarity.ms");
   expect(contentSecurityPolicy).not.toContain("style-src-attr");
   expect(contentSecurityPolicy).not.toMatch(
     /script-src(?:-elem)?[^;]*'unsafe-(?:eval|inline)'/,
@@ -61,6 +62,7 @@ test("localhost E2E keeps the live GTM container disabled", async ({
   expect(adminPolicy).toContain("frame-src 'self'");
   expect(adminPolicy).not.toContain("googletagmanager.com");
   expect(adminPolicy).not.toContain("google-analytics.com");
+  expect(adminPolicy).not.toContain("clarity.ms");
   expect(adminPolicy).not.toContain("style-src-attr");
 
   const crawlerResponse = await page.request.get("/", {
