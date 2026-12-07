@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PathaoOrderBookingSnapshot } from "../../orders/orders-pathao.port.js";
 import {
+  isBeforePickup,
   pathaoEventFromStatus,
   progressFromEvent,
   progressFromStatus,
@@ -75,5 +76,14 @@ describe("Pathao tracking status mapping", () => {
   it("maps Pickup_On_Hold to the existing on-hold shipment state", () => {
     expect(pathaoEventFromStatus("Pickup_On_Hold")).toBe("order.on-hold");
     expect(progressFromStatus("Pickup_On_Hold")).toBe("on_hold");
+  });
+});
+
+describe("Pathao pre-pickup cancellation", () => {
+  it("allows only pickup-side holds, not plain holds", () => {
+    const hold = (providerOrderStatus: string) =>
+      isBeforePickup({ trackingProgress: "on_hold", providerOrderStatus });
+    expect(hold("Pickup_On_Hold")).toBe(true);
+    expect(hold("On_Hold")).toBe(false);
   });
 });

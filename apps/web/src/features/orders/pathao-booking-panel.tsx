@@ -277,6 +277,14 @@ export function PathaoBookingPanel({
                 <RefreshCw aria-hidden="true" className="size-4" />
                 {pending ? "Syncing…" : "Sync status"}
               </Button>
+              {eligible &&
+                ["booked", "pickup_failed", "on_hold"].includes(
+                  booking.trackingProgress,
+                ) && (
+                  <p className="mt-2 text-muted-foreground">
+                    To rebook, cancel this consignment in Pathao, then sync.
+                  </p>
+                )}
             </div>
           )}
           {eligible &&
