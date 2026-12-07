@@ -1019,39 +1019,35 @@ test("Combo management to partial COD fulfillment works through the real browser
     ).toBeVisible();
     expect((await cartLoad).status()).toBe(200);
 
-    await expect(
-      customerPage.getByText(
-        "Choose your size, then a color for each of the 3 items.",
-      ),
-    ).toBeVisible();
     const comboItem = (number: number) =>
       customerPage.getByRole("region", { name: `Item ${number} of 3` });
     const comboColors = (number: number) =>
       comboItem(number).getByRole("group", {
         name: `Color for item ${number}`,
       });
+    const comboSizes = (number: number) =>
+      comboItem(number).getByRole("group", { name: `Size for item ${number}` });
     // Items start on different products: one of each style.
     await expect(comboItem(1).getByRole("combobox")).toHaveText(fullZip.name);
     await expect(comboItem(2).getByRole("combobox")).toHaveText(halfZip.name);
     await expect(comboItem(3).getByRole("combobox")).toHaveText(hoodie.name);
     await expect(
-      customerPage.getByText("Choose your size.").first(),
+      customerPage.getByText("Choose a size for item 1.").first(),
     ).toBeVisible();
     await expect(
       comboColors(1).getByRole("button", { name: "Black" }),
     ).toHaveAttribute("aria-pressed", "true");
-
-    // One size row serves the whole set; size S is seeded as sold out everywhere.
-    const sharedSize = customerPage.getByRole("group", { name: "Your size" });
+    // Size S is seeded as sold out everywhere.
     await expect(
-      sharedSize.getByRole("button", { name: "S", exact: true }),
+      comboSizes(1).getByRole("button", { name: "S", exact: true }),
     ).toBeDisabled();
+
     // An incomplete set keeps Add to cart usable and points to the next step.
     await customerPage.getByRole("button", { name: "Add to cart" }).click();
     await expect(
-      sharedSize.getByRole("button", { name: "M", exact: true }),
+      comboSizes(1).getByRole("button", { name: "M", exact: true }),
     ).toBeFocused();
-    await sharedSize.getByRole("button", { name: "M", exact: true }).click();
+    await comboSizes(1).getByRole("button", { name: "M", exact: true }).click();
     // Black M is sold out, so the full-zip moves to its only color in M.
     await expect(
       comboColors(1).getByRole("button", { name: "Black" }),
@@ -1059,34 +1055,32 @@ test("Combo management to partial COD fulfillment works through the real browser
     await expect(
       comboColors(1).getByRole("button", { name: "Navy" }),
     ).toHaveAttribute("aria-pressed", "true");
+    // The first size picked also fills the items without a size.
+    await expect(comboSizes(2).locator('[aria-pressed="true"]')).toHaveText(
+      "M",
+    );
+    await expect(comboSizes(3).locator('[aria-pressed="true"]')).toHaveText(
+      "M",
+    );
 
-    // Any item can switch product; this set takes a second full-zip.
+    // Any item can switch product; this set takes a second full-zip in M.
     await comboItem(3).getByRole("combobox").click();
     await customerPage.getByRole("option", { name: fullZip.name }).click();
     await expect(comboItem(3).getByRole("combobox")).toHaveText(fullZip.name);
-    await comboColors(3).getByRole("button", { name: "Navy" }).click();
+    await expect(
+      comboColors(3).getByRole("button", { name: "Navy" }),
+    ).toHaveAttribute("aria-pressed", "true");
 
-    // The half-zip goes in a different size.
-    await customerPage
-      .getByRole("button", { name: "Different size for each item?" })
-      .click();
-    await expect(sharedSize).toHaveCount(0);
-    await comboItem(2)
-      .getByRole("group", { name: "Size for item 2" })
-      .getByRole("button", { name: "L", exact: true })
-      .click();
+    // The half-zip goes in a different size and color.
+    await comboSizes(2).getByRole("button", { name: "L", exact: true }).click();
     await comboColors(2).getByRole("button", { name: "White" }).click();
+    await expect(comboSizes(1).locator('[aria-pressed="true"]')).toHaveText(
+      "M",
+    );
     await expect(customerPage.getByText("Item 3 ready")).toHaveCount(1);
     await expect(
-      customerPage.getByText(
-        /^Choose (your size|a (size|color) for item \d)\.$/,
-      ),
+      customerPage.getByText(/^Choose a (size|color) for /),
     ).toHaveCount(0);
-    await expect(
-      customerPage.getByText(
-        `${fullZip.name} (Navy, M) + ${halfZip.name} (White, L) + ${fullZip.name} (Navy, M)`,
-      ),
-    ).toBeVisible();
     await expect(customerPage.getByText("Regular/Base price:")).toHaveCount(0);
     await expect(
       customerPage

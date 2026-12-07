@@ -891,7 +891,7 @@ test("combo items are chosen one card at a time and the cart receives the chosen
 
   const firstItem = page.getByRole("region", { name: "Item 1 of 2" });
   const secondItem = page.getByRole("region", { name: "Item 2 of 2" });
-  // Each color is its own product in the catalog, but every item card shows
+  // Each color is its own product in the catalog, but every item row shows
   // one style with that style's colors only, and no product dropdown.
   await expect(firstItem.getByText("Full Zip Jacket · Navy")).toBeVisible();
   await expect(secondItem.getByText("Half Zip Jacket · Black")).toBeVisible();
@@ -903,47 +903,33 @@ test("combo items are chosen one card at a time and the cart receives the chosen
     name: "Color for item 2",
   });
   // Colors are photo swatches when every color has its own product photo.
-  await expect(firstItemColors.getByRole("button")).toHaveText(["Navy", "Red"]);
   await expect(firstItemColors.locator("img")).toHaveCount(2);
-  await expect(secondItemColors.getByRole("button")).toHaveText([
-    "Black",
-    "Olive",
-  ]);
-
-  // One size row serves the whole set. Each preselected color comes only in
-  // M, so the set starts complete in M.
-  const sharedSize = page.getByRole("group", { name: "Your size" });
-  await expect(sharedSize.locator('[aria-pressed="true"]')).toHaveText("M");
-  await expect(
-    page.getByText("Full Zip Jacket (Navy) + Half Zip Jacket (Black) · Size M"),
-  ).toBeVisible();
-  // Switching size moves each item to its only color in that size.
-  await sharedSize.getByRole("button", { name: "L", exact: true }).click();
-  await expect(
-    firstItemColors.getByRole("button", { name: "Red" }),
-  ).toHaveAttribute("aria-pressed", "true");
   await expect(
     firstItemColors.getByRole("button", { name: "Navy" }),
-  ).toBeDisabled();
+  ).toHaveAttribute("aria-pressed", "true");
+  const firstItemSizes = firstItem.getByRole("group", {
+    name: "Size for item 1",
+  });
+  const secondItemSizes = secondItem.getByRole("group", {
+    name: "Size for item 2",
+  });
+  // Each preselected color comes only in M, so the set starts complete.
+  await expect(firstItemSizes.locator('[aria-pressed="true"]')).toHaveText("M");
+  await expect(secondItemSizes.locator('[aria-pressed="true"]')).toHaveText(
+    "M",
+  );
+  await expect(page.getByText("Save ৳2,300")).toBeVisible();
+
+  // Each item's size can change on its own and moves to a color in that size.
+  await secondItemSizes.getByRole("button", { name: "L", exact: true }).click();
   await expect(
     secondItemColors.getByRole("button", { name: "Olive" }),
   ).toHaveAttribute("aria-pressed", "true");
-
-  // Different sizes per item stay one tap away.
-  await page
-    .getByRole("button", { name: "Different size for each item?" })
-    .click();
-  await expect(sharedSize).toHaveCount(0);
-  await firstItem
-    .getByRole("group", { name: "Size for item 1" })
-    .getByRole("button", { name: "M", exact: true })
-    .click();
   await expect(
-    firstItemColors.getByRole("button", { name: "Navy" }),
-  ).toHaveAttribute("aria-pressed", "true");
-  await expect(
-    page.getByText("Full Zip Jacket (Navy, M) + Half Zip Jacket (Olive, L)"),
-  ).toBeVisible();
+    secondItemColors.getByRole("button", { name: "Black" }),
+  ).toBeDisabled();
+  await expect(firstItemSizes.locator('[aria-pressed="true"]')).toHaveText("M");
+  await expect(page.getByText(/^Choose a (size|color) for /)).toHaveCount(0);
 
   const addRequest = page.waitForRequest(
     (request) =>
