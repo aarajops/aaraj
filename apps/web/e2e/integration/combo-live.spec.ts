@@ -1055,18 +1055,14 @@ test("Combo management to partial COD fulfillment works through the real browser
     await expect(
       comboColors(1).getByRole("button", { name: "Navy" }),
     ).toHaveAttribute("aria-pressed", "true");
-    // The first size picked also fills the items without a size.
-    await expect(comboSizes(2).locator('[aria-pressed="true"]')).toHaveText(
-      "M",
-    );
-    await expect(comboSizes(3).locator('[aria-pressed="true"]')).toHaveText(
-      "M",
-    );
+    await expect(comboSizes(2).locator('[aria-pressed="true"]')).toHaveCount(0);
+    await expect(comboSizes(3).locator('[aria-pressed="true"]')).toHaveCount(0);
 
     // Any item can switch product; this set takes a second full-zip in M.
     await comboItem(3).getByRole("combobox").click();
     await customerPage.getByRole("option", { name: fullZip.name }).click();
     await expect(comboItem(3).getByRole("combobox")).toHaveText(fullZip.name);
+    await comboSizes(3).getByRole("button", { name: "M", exact: true }).click();
     await expect(
       comboColors(3).getByRole("button", { name: "Navy" }),
     ).toHaveAttribute("aria-pressed", "true");
