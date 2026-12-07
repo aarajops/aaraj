@@ -3,6 +3,15 @@
 import { useEffect, useId, useState } from "react";
 import type { CatalogCombo, OrderManagementDetail } from "@aaraj/contracts";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   fetchOrderComboEditOptions,
@@ -14,6 +23,7 @@ type ComboOption = {
   key: string;
   componentId: string;
   componentName: string;
+  productName: string;
   variantId: string;
   color: string;
   sizeLabel: string;
@@ -42,7 +52,7 @@ export function OrderComboEditor({
   const [choices, setChoices] = useState<Array<string | null>>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const sizeSelectId = useId();
+  const fieldId = useId();
   // Keep the selections the editor opened with, so a background refresh of the
   // Order doesn't reload options and discard the staff member's choices.
   const [initialSelections] = useState(group.selections);
@@ -202,57 +212,89 @@ export function OrderComboEditor({
       ) : (
         <>
           {oneSize && (
-            <label
-              className="grid gap-1.5 text-sm font-medium"
-              htmlFor={sizeSelectId}
-            >
-              Size
-              <select
-                className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-                disabled={busy}
-                id={sizeSelectId}
-                onChange={(event) => changeSize(event.target.value)}
-                value={currentSize ?? ""}
+            <div className="grid gap-1.5">
+              <label
+                className="text-sm font-medium"
+                htmlFor={`${fieldId}-size`}
               >
-                {currentSize === null && (
-                  <option value="">Choose a size</option>
-                )}
-                {sizes.map((size) => (
-                  <option key={size} value={size}>
-                    {size}
-                  </option>
-                ))}
-              </select>
-            </label>
+                Size
+              </label>
+              <Select
+                disabled={busy}
+                items={sizes.map((size) => ({ value: size, label: size }))}
+                onValueChange={(value) => {
+                  if (value) changeSize(value);
+                }}
+                value={currentSize}
+              >
+                <SelectTrigger className="h-9" id={`${fieldId}-size`}>
+                  <SelectValue placeholder="Choose a size" />
+                </SelectTrigger>
+                <SelectContent>
+                  {sizes.map((size) => (
+                    <SelectItem key={size} value={size}>
+                      {size}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           )}
           {choices.map((choice, slot) => {
             const slotOptions = optionsForSlot(slot);
+            const triggerId = `${fieldId}-item-${slot}`;
             return (
-              <label className="grid gap-1.5 text-sm font-medium" key={slot}>
-                Item {slot + 1}
-                <select
-                  className="h-9 min-w-0 rounded-md border border-input bg-background px-3 text-sm"
+              <div className="grid min-w-0 gap-1.5" key={slot}>
+                <label className="text-sm font-medium" htmlFor={triggerId}>
+                  Item {slot + 1}
+                </label>
+                <Select
                   disabled={busy}
-                  onChange={(event) => {
+                  items={slotOptions.map((option) => ({
+                    value: option.key,
+                    label: optionLabel(option, !oneSize),
+                  }))}
+                  onValueChange={(value) => {
                     setSaveError(null);
-                    const value = event.target.value || null;
                     setChoices((current) =>
                       current.map((key, index) =>
-                        index === slot ? value : key,
+                        index === slot ? (value ?? null) : key,
                       ),
                     );
                   }}
-                  value={choice ?? ""}
+                  value={choice}
                 >
-                  <option value="">Choose an item</option>
-                  {slotOptions.map((option) => (
-                    <option key={option.key} value={option.key}>
-                      {option.componentName} · {option.color} ·{" "}
-                      {option.sizeLabel}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  <SelectTrigger className="h-9 min-w-0" id={triggerId}>
+                    <SelectValue placeholder="Choose an item" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-72">
+                    {slotOptions.length === 0 ? (
+                      <p className="px-2 py-1.5 text-sm text-muted-foreground">
+                        Nothing in stock in this size.
+                      </p>
+                    ) : (
+                      groupByProduct(slotOptions).map(
+                        ([productName, productOptions]) => (
+                          <SelectGroup key={productName}>
+                            <SelectLabel>{productName}</SelectLabel>
+                            {productOptions.map((option) => (
+                              <SelectItem key={option.key} value={option.key}>
+                                <span>
+                                  {option.color}
+                                  {!oneSize && ` · ${option.sizeLabel}`}
+                                </span>
+                                <span className="ml-2 text-xs text-muted-foreground">
+                                  {option.availableQuantity} left
+                                </span>
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        ),
+                      )
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
             );
           })}
           <p className="text-xs text-muted-foreground">
@@ -295,12 +337,51 @@ function getComboOptions(combo: CatalogCombo): ComboOption[] {
       key: `${component.id}:${variant.variantId}`,
       componentId: component.id,
       componentName: component.productName,
+      productName: baseProductName(component.productName, variant.color),
       variantId: variant.variantId,
       color: variant.color,
       sizeLabel: variant.sizeLabel,
       availableQuantity: variant.availableQuantity,
     })),
   );
+}
+
+// Catalog products are often named per colour ("Full-Zip Jacket - Ash"), so
+// strip the colour suffix to group every colour under one product heading.
+function baseProductName(productName: string, color: string): string {
+  const name = productName.trim();
+  const lower = name.toLocaleLowerCase();
+  const colour = color.trim().toLocaleLowerCase();
+  if (!colour) return name;
+  for (const [open, close] of [
+    [" - ", ""],
+    [" – ", ""],
+    [" (", ")"],
+  ] as const) {
+    const suffix = `${open}${colour}${close}`;
+    if (lower.endsWith(suffix) && lower.length > suffix.length) {
+      return name.slice(0, name.length - suffix.length).trim();
+    }
+  }
+  return name;
+}
+
+function optionLabel(option: ComboOption, withSize: boolean): string {
+  return [option.productName, option.color, withSize ? option.sizeLabel : null]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function groupByProduct(
+  options: readonly ComboOption[],
+): Array<[string, ComboOption[]]> {
+  const groups = new Map<string, ComboOption[]>();
+  for (const option of options) {
+    const group = groups.get(option.productName);
+    if (group) group.push(option);
+    else groups.set(option.productName, [option]);
+  }
+  return [...groups.entries()];
 }
 
 function uniqueSizes(options: readonly ComboOption[]): string[] {
