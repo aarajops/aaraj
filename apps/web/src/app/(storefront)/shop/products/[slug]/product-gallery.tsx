@@ -107,19 +107,20 @@ export function ProductGallery({
   if (!selectedImage) return null;
 
   return (
-    <section className="flex min-w-0 flex-col-reverse gap-2 lg:flex-row lg:gap-3">
+    <section className="flex min-w-0 gap-2 lg:gap-3">
       {visibleImages.length > 1 && (
-        <div className="min-w-0 lg:relative lg:w-20 lg:shrink-0">
+        // The strip takes the main image's height and scrolls within it.
+        <div className="relative w-14 shrink-0 lg:w-20">
           <ul
             aria-label="Choose a product image"
-            className="no-scrollbar flex gap-3 overflow-x-auto pb-1 lg:absolute lg:inset-0 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:pb-0"
+            className="no-scrollbar absolute inset-0 flex flex-col gap-2 overflow-y-auto lg:gap-3"
           >
             {visibleImages.map((image, index) => (
               <li className="shrink-0" key={image.id}>
                 <button
                   aria-label={`Show image ${index + 1}: ${image.altText}`}
                   aria-pressed={selectedImage.id === image.id}
-                  className={`block aspect-square w-20 overflow-hidden rounded-md border bg-muted/30 outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 ${
+                  className={`block aspect-square w-14 overflow-hidden lg:w-20 rounded-md border bg-muted/30 outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 ${
                     selectedImage.id === image.id
                       ? "border-primary"
                       : "border-border hover:border-foreground/40"

@@ -190,52 +190,58 @@ export default async function ProductPage({
               product.images.length > 0 ? "lg:col-span-2" : ""
             }`}
           >
-            <div className="space-y-1">
-              <h1
-                className="text-2xl font-semibold tracking-tight sm:text-3xl"
-                id="product-title"
-              >
-                {product.name}
-              </h1>
-              {product.productType === "combo" && (
-                <Badge className="mt-2" variant="outline">
-                  Combo
-                </Badge>
-              )}
-              {!product.inStock && (
-                <Badge variant="destructive">Stock out</Badge>
-              )}
-              {product.fit && (
-                <Badge className="w-fit" variant="secondary">
-                  {product.fit} fit
-                </Badge>
-              )}
-            </div>
-            <div className="mt-5">
-              {product.productType === "combo" && product.combo ? (
-                <ComboPurchase
-                  key={`${product.id}:${product.combo.revision}`}
-                  initialCompareAtPrice={product.compareAtPrice}
-                  initialSize={initialSize}
-                  productId={product.id}
-                  productName={product.name}
-                  supportPhone={storefrontSettings.supportPhone}
-                  combo={product.combo}
-                  inStock={product.inStock}
-                  sizeGuide={product.sizeGuide}
-                />
-              ) : (
-                <ProductPurchase
-                  initialColor={initialColor}
-                  initialSize={initialSize}
-                  productId={product.id}
-                  productName={product.name}
-                  supportPhone={storefrontSettings.supportPhone}
-                  sizeGuide={product.sizeGuide}
-                  variants={product.variants}
-                />
-              )}
-            </div>
+            {product.productType === "combo" && product.combo ? (
+              // The combo row puts its live price beside the title.
+              <ComboPurchase
+                key={`${product.id}:${product.combo.revision}`}
+                heading={
+                  <h1
+                    className="text-xl font-semibold tracking-tight sm:text-3xl"
+                    id="product-title"
+                  >
+                    {product.name}
+                  </h1>
+                }
+                initialCompareAtPrice={product.compareAtPrice}
+                initialSize={initialSize}
+                productId={product.id}
+                productName={product.name}
+                supportPhone={storefrontSettings.supportPhone}
+                combo={product.combo}
+                inStock={product.inStock}
+                sizeGuide={product.sizeGuide}
+              />
+            ) : (
+              <>
+                <div className="space-y-1">
+                  <h1
+                    className="text-2xl font-semibold tracking-tight sm:text-3xl"
+                    id="product-title"
+                  >
+                    {product.name}
+                  </h1>
+                  {!product.inStock && (
+                    <Badge variant="destructive">Stock out</Badge>
+                  )}
+                  {product.fit && (
+                    <Badge className="w-fit" variant="secondary">
+                      {product.fit} fit
+                    </Badge>
+                  )}
+                </div>
+                <div className="mt-5">
+                  <ProductPurchase
+                    initialColor={initialColor}
+                    initialSize={initialSize}
+                    productId={product.id}
+                    productName={product.name}
+                    supportPhone={storefrontSettings.supportPhone}
+                    sizeGuide={product.sizeGuide}
+                    variants={product.variants}
+                  />
+                </div>
+              </>
+            )}
           </section>
         </div>
 
