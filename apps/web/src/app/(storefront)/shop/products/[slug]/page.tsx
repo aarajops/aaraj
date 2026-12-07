@@ -218,6 +218,8 @@ export default async function ProductPage({
                   initialCompareAtPrice={product.compareAtPrice}
                   initialSize={initialSize}
                   productId={product.id}
+                  productName={product.name}
+                  supportPhone={storefrontSettings.supportPhone}
                   combo={product.combo}
                   inStock={product.inStock}
                   sizeGuide={product.sizeGuide}
