@@ -76,8 +76,7 @@ export function AddToCart({
     isLoading ||
     (!isReady && !error) ||
     (isReady && (!variantId || quantityLimitReached));
-  const buyNowDisabled =
-    isMutating || isBuyingNow || isLoading || !isReady || Boolean(error);
+  const buyNowDisabled = isMutating || isBuyingNow || isLoading || !isReady;
 
   function renderCartButton() {
     return (
