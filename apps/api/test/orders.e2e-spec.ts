@@ -291,6 +291,16 @@ describe("COD Orders and checkout", () => {
     expect(candidates.body.map(({ id }: { id: string }) => id)).toEqual(
       expect.arrayContaining(variants.map(({ productId }) => productId)),
     );
+    for (const { productId } of variants) {
+      const candidate = candidates.body.find(
+        ({ id }: { id: string }) => id === productId,
+      );
+      expect(candidate.thumbnail.card.src).toMatch(
+        new RegExp(
+          `^${API_V1_BASE_PATH}/catalog/media/[^/]+/card/[a-f0-9]+\\.webp$`,
+        ),
+      );
+    }
     const components = configuration.body.components as Array<{
       id: string;
       productId: string;

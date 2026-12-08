@@ -53,11 +53,12 @@ import {
   readApiErrorResponse,
 } from "@/lib/api-error-response";
 import { hasDirtyFieldsExcept } from "@/lib/form-dirty-state";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
-import { Trash2 } from "lucide-react";
+import { ImageOff, Trash2 } from "lucide-react";
 import {
   Field,
   FieldDescription,
@@ -240,6 +241,7 @@ export function CatalogManager({
       initialProduct?.combo?.components.map((component) => ({
         id: component.productId,
         name: component.productName,
+        thumbnail: component.thumbnails?.[0] ?? null,
         variants: component.variants.map((variant) => ({
           id: variant.variantId,
           color: variant.color,
@@ -1133,13 +1135,31 @@ export function CatalogManager({
                                 key={candidate.id}
                                 role="listitem"
                               >
-                                <div>
-                                  <p className="font-medium">
-                                    {candidate.name}
-                                  </p>
-                                  <p className="text-sm text-muted-foreground">
-                                    {describeComboCandidate(candidate)}
-                                  </p>
+                                <div className="flex min-w-0 items-center gap-3">
+                                  <div className="relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-muted">
+                                    {candidate.thumbnail ? (
+                                      <Image
+                                        alt=""
+                                        className="object-cover"
+                                        fill
+                                        sizes="48px"
+                                        src={candidate.thumbnail.card.src}
+                                      />
+                                    ) : (
+                                      <ImageOff
+                                        aria-hidden="true"
+                                        className="size-4 text-muted-foreground"
+                                      />
+                                    )}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="font-medium">
+                                      {candidate.name}
+                                    </p>
+                                    <p className="text-sm text-muted-foreground">
+                                      {describeComboCandidate(candidate)}
+                                    </p>
+                                  </div>
                                 </div>
                                 <Button
                                   aria-label={

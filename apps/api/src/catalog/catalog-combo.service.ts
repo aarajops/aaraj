@@ -26,6 +26,7 @@ import {
 import {
   limitComboAvailabilityForStorefront,
   loadCombo,
+  loadComponentThumbnails,
   validateComboConfiguration,
 } from "./catalog-combo.helpers.js";
 
@@ -232,8 +233,13 @@ export class CatalogComboService {
       rows.push(variant);
       variantsByProduct.set(variant.productId, rows);
     }
+    const thumbnailsByProduct = await loadComponentThumbnails(
+      this.database.db,
+      productIds,
+    );
     return products.map((product) => ({
       ...product,
+      thumbnail: thumbnailsByProduct.get(product.id)?.[0] ?? null,
       variants: (variantsByProduct.get(product.id) ?? []).map((variant) => ({
         id: variant.id,
         color: variant.color,

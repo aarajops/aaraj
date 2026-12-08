@@ -216,8 +216,8 @@ export async function loadCombos(
   );
 }
 
-async function loadComponentThumbnails(
-  transaction: AuditTransaction,
+export async function loadComponentThumbnails(
+  transaction: Pick<AuditTransaction, "select">,
   productIds: readonly string[],
 ): Promise<Map<string, CatalogComboThumbnail[]>> {
   const thumbnailsByProduct = new Map<string, CatalogComboThumbnail[]>();
