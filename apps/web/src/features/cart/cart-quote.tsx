@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import useSWR from "swr";
+import useSWRImmutable from "swr/immutable";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   type AuthoritativeQuote,
-  type BangladeshGeography,
+  type QuoteDestinationRef,
   type QuoteLookup,
 } from "@aaraj/contracts";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -60,88 +62,130 @@ export function CartQuote({
   onCurrentQuoteChange?: (quote: AuthoritativeQuote | null) => void;
   onQuotePendingChange?: (pending: boolean) => void;
 }) {
+  // The checkout URL is rewritten with each new quote id, so read it once.
   const [bootstrapQuoteId] = useState(initialQuoteId);
-  const [geography, setGeography] = useState<BangladeshGeography | null>(null);
-  const [quote, setQuote] = useState<AuthoritativeQuote | null>(null);
-  const [lookupState, setLookupState] = useState<LookupState>("unchecked");
-  const [loadingLocations, setLoadingLocations] = useState(true);
-  const [loadingInitialQuote, setLoadingInitialQuote] = useState(
-    Boolean(bootstrapQuoteId),
+  const geographyQuery = useSWRImmutable(
+    "bangladesh-geography",
+    fetchBangladeshGeography,
   );
-  const [quoting, setQuoting] = useState(false);
-  const automaticQuoteAttemptKey = useRef<string | null>(null);
-  const [statusRefresh, setStatusRefresh] = useState(0);
-  const [lastCheckedRefresh, setLastCheckedRefresh] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [upazilaRequiredForDistrict, setUpazilaRequiredForDistrict] = useState<
-    string | null
-  >(null);
+  const geography = geographyQuery.data ?? null;
+  // A quote passed from the cart page restores its delivery location.
+  const initialQuoteQuery = useSWRImmutable(
+    bootstrapQuoteId ? ["current-quote", bootstrapQuoteId] : null,
+    ([, id]: [string, string]) => fetchCurrentQuote(id),
+    { shouldRetryOnError: false },
+  );
+  const initialQuote = initialQuoteQuery.data;
+  const [requestedQuote, setRequestedQuote] =
+    useState<AuthoritativeQuote | null>(null);
+  const [requestError, setRequestError] = useState<unknown>(null);
   const {
     clearErrors,
     control,
     handleSubmit,
-    setError: setFormError,
     setValue,
     formState: { errors: locationErrors, isSubmitting },
   } = useForm<QuoteLocationFormValues>({
     resolver: zodResolver(quoteLocationFormSchema),
     defaultValues: { divisionId: "", districtId: "", upazilaId: "" },
+    values: initialQuote
+      ? {
+          divisionId: initialQuote.destination.divisionId,
+          districtId: initialQuote.destination.districtId,
+          upazilaId: initialQuote.destination.upazilaId ?? "",
+        }
+      : undefined,
   });
   const divisionId = useWatch({ control, name: "divisionId" });
   const districtId = useWatch({ control, name: "districtId" });
   const upazilaId = useWatch({ control, name: "upazilaId" });
-  const upazilaRequired =
-    Boolean(districtId) && upazilaRequiredForDistrict === districtId;
+  const destination: QuoteDestinationRef | null =
+    geography && divisionId && districtId
+      ? {
+          geographyVersion: geography.datasetVersion,
+          divisionId,
+          districtId,
+          ...(upazilaId ? { upazilaId } : {}),
+        }
+      : null;
 
+  // Checkout quotes the chosen location automatically. Each cart revision and
+  // location is its own key, so an answer for an older one is never shown.
+  // The quote passed from the cart page is reused while it still matches.
+  const automaticQuote = useSWRImmutable(
+    mode === "checkout" && destination
+      ? ["quote", cart.revision, destination]
+      : null,
+    ([, , input]: [string, number, QuoteDestinationRef]) => requestQuote(input),
+    {
+      fallbackData:
+        initialQuote &&
+        initialQuote.cartRevision === cart.revision &&
+        sameDestination(initialQuote, destination)
+          ? initialQuote
+          : undefined,
+      shouldRetryOnError: false,
+    },
+  );
+  const quote =
+    mode === "checkout" ? (automaticQuote.data ?? null) : requestedQuote;
+
+  // A quote is current when it arrives. Re-check it when the shopper returns
+  // to the tab (SWR revalidates on focus) and once it expires.
+  const statusQuery = useSWR(
+    quote ? ["quote-status", quote.id, quoteDestinationRef(quote)] : null,
+    ([, id, ref]: [string, string, QuoteDestinationRef]) =>
+      lookupQuote(id, ref),
+    {
+      revalidateOnMount: false,
+      refreshInterval: (latest) =>
+        !quote || (latest && latest.status !== "current")
+          ? 0
+          : Math.max(1_000, Date.parse(quote.expiresAt) - Date.now() + 1_000),
+      onSuccess: (lookup) => {
+        if (mode === "checkout" && lookup.status !== "current") {
+          void automaticQuote.mutate();
+        }
+      },
+    },
+  );
+
+  const quoteStatus: LookupState = !quote
+    ? "unchecked"
+    : quote.cartRevision !== cart.revision ||
+        !sameDestination(quote, destination)
+      ? "stale"
+      : statusQuery.error
+        ? "unchecked"
+        : (statusQuery.data?.status ?? "current");
+  const checking = statusQuery.isValidating;
+  const quoteError = mode === "checkout" ? automaticQuote.error : requestError;
+  const upazilaRequired =
+    quoteError instanceof QuoteRequestError &&
+    quoteError.errorCode === "DELIVERY_UPAZILA_REQUIRED";
+  const failure =
+    geographyQuery.error ??
+    initialQuoteQuery.error ??
+    (upazilaRequired ? null : quoteError) ??
+    statusQuery.error;
+  const error = failure
+    ? failure instanceof Error
+      ? failure.message
+      : "Delivery could not be calculated. Try again."
+    : null;
+  const quotePending =
+    initialQuoteQuery.isLoading ||
+    automaticQuote.isValidating ||
+    isSubmitting ||
+    (Boolean(quote) && checking);
+  const currentQuote =
+    quote && quoteStatus === "current" && !quotePending ? quote : null;
   useEffect(() => {
-    let active = true;
-    void fetchBangladeshGeography()
-      .then((data) => {
-        if (!active) return;
-        setGeography(data);
-        if (bootstrapQuoteId) {
-          void fetchCurrentQuote(bootstrapQuoteId)
-            .then((initialQuote) => {
-              if (!active) return;
-              setQuote(initialQuote);
-              setLookupState("current");
-              setValue("divisionId", initialQuote.destination.divisionId);
-              setValue("districtId", initialQuote.destination.districtId);
-              setValue("upazilaId", initialQuote.destination.upazilaId ?? "");
-              setStatusRefresh((value) => value + 1);
-            })
-            .catch((reason: unknown) => {
-              if (active) {
-                setError(
-                  reason instanceof Error
-                    ? reason.message
-                    : "The saved delivery total could not be verified. Choose your location again.",
-                );
-              }
-            })
-            .finally(() => {
-              if (active) setLoadingInitialQuote(false);
-            });
-        }
-      })
-      .catch((reason: unknown) => {
-        if (active) {
-          setLookupState("unchecked");
-          setLoadingInitialQuote(false);
-          setError(
-            reason instanceof Error
-              ? reason.message
-              : "Bangladesh delivery locations could not be loaded.",
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setLoadingLocations(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [bootstrapQuoteId, setValue]);
+    if (mode === "checkout") onCurrentQuoteChange?.(currentQuote);
+  }, [currentQuote, mode, onCurrentQuoteChange]);
+  useEffect(() => {
+    if (mode === "checkout") onQuotePendingChange?.(quotePending);
+  }, [mode, onQuotePendingChange, quotePending]);
 
   const districts = useMemo(
     () =>
@@ -161,220 +205,26 @@ export function CartQuote({
     [geography, districtId],
   );
 
-  useEffect(() => {
-    if (!quote || !geography || !divisionId || !districtId) return;
-    let active = true;
-    void lookupQuote(quote.id, {
-      geographyVersion: geography.datasetVersion,
-      divisionId,
-      districtId,
-      ...(upazilaId ? { upazilaId } : {}),
-    })
-      .then((result) => {
-        if (!active) return;
-        setLookupState(result.status);
-      })
-      .catch((reason: unknown) => {
-        if (active) {
-          setLookupState("unchecked");
-          setError(
-            reason instanceof Error
-              ? reason.message
-              : "The quote status could not be checked.",
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setLastCheckedRefresh(statusRefresh);
-      });
-    return () => {
-      active = false;
-    };
-  }, [
-    cart.revision,
-    quote,
-    statusRefresh,
-    geography,
-    divisionId,
-    districtId,
-    upazilaId,
-  ]);
-
-  useEffect(() => {
-    if (!quote) return;
-    const refreshStatus = () => setStatusRefresh((value) => value + 1);
-    const timeout = window.setTimeout(
-      refreshStatus,
-      Math.max(0, Date.parse(quote.expiresAt) - Date.now() + 1_000),
-    );
-    window.addEventListener("focus", refreshStatus);
-    return () => {
-      window.clearTimeout(timeout);
-      window.removeEventListener("focus", refreshStatus);
-    };
-  }, [quote]);
-
-  async function submitQuote(values: QuoteLocationFormValues) {
-    if (!geography) return;
-    if (upazilaRequired && !values.upazilaId) {
-      setFormError("upazilaId", {
-        type: "required",
-        message: "Choose an upazila to calculate delivery for this district.",
-      });
+  async function submitQuote() {
+    if (mode === "checkout") {
+      await automaticQuote.mutate();
       return;
     }
-    setQuoting(true);
-    setError(null);
+    if (!destination) return;
+    setRequestError(null);
     try {
-      const next = await requestQuote({
-        geographyVersion: geography.datasetVersion,
-        divisionId: values.divisionId,
-        districtId: values.districtId,
-        ...(values.upazilaId ? { upazilaId: values.upazilaId } : {}),
-      });
-      setQuote(next);
-      setLookupState("current");
-      if (!values.upazilaId) {
-        setUpazilaRequiredForDistrict((requiredDistrictId) =>
-          requiredDistrictId === values.districtId ? null : requiredDistrictId,
-        );
-      }
-      setStatusRefresh((value) => value + 1);
+      setRequestedQuote(await requestQuote(destination));
     } catch (reason) {
-      setLookupState("unchecked");
-      handleQuoteFailure(
-        reason,
-        values.districtId,
-        "The quote could not be created.",
-      );
-    } finally {
-      setQuoting(false);
+      setRequestError(reason);
     }
   }
 
-  const handleQuoteFailure = useCallback(
-    (reason: unknown, forDistrictId: string, fallbackMessage: string) => {
-      if (
-        reason instanceof QuoteRequestError &&
-        reason.errorCode === "DELIVERY_UPAZILA_REQUIRED"
-      ) {
-        setUpazilaRequiredForDistrict(forDistrictId);
-        setFormError("upazilaId", {
-          type: "required",
-          message: "Choose an upazila to calculate delivery for this district.",
-        });
-        setQuote(null);
-        setError(null);
-        return;
-      }
-      setError(reason instanceof Error ? reason.message : fallbackMessage);
-    },
-    [setFormError],
-  );
+  function clearQuoteForNewLocation() {
+    setRequestedQuote(null);
+    setRequestError(null);
+    clearErrors("upazilaId");
+  }
 
-  const destinationChanged = Boolean(
-    quote &&
-    (!geography ||
-      geography.datasetVersion !== quote.destination.geographyVersion ||
-      divisionId !== quote.destination.divisionId ||
-      districtId !== quote.destination.districtId ||
-      (upazilaId || null) !== quote.destination.upazilaId),
-  );
-  const quoteStatus =
-    quote && (cart.revision !== quote.cartRevision || destinationChanged)
-      ? "stale"
-      : lookupState;
-  const checking =
-    Boolean(quote) &&
-    Boolean(divisionId && districtId) &&
-    (statusRefresh !== lastCheckedRefresh ||
-      (cart.revision !== quote?.cartRevision && lookupState === "current") ||
-      (destinationChanged &&
-        lookupState !== "stale" &&
-        lookupState !== "expired"));
-  const isCurrent = Boolean(quote && quoteStatus === "current" && !checking);
-  const currentQuote = isCurrent ? quote : null;
-  const quotePending =
-    loadingInitialQuote || quoting || (Boolean(quote) && checking);
-  useEffect(() => {
-    if (isCurrent) automaticQuoteAttemptKey.current = null;
-  }, [isCurrent]);
-  useEffect(() => {
-    if (mode === "checkout") onCurrentQuoteChange?.(currentQuote);
-  }, [currentQuote, mode, onCurrentQuoteChange]);
-  useEffect(() => {
-    if (mode === "checkout") onQuotePendingChange?.(quotePending);
-  }, [mode, onQuotePendingChange, quotePending]);
-
-  useEffect(() => {
-    if (mode !== "checkout" || !geography || !divisionId || !districtId) {
-      return;
-    }
-    const matchesCurrentQuote = Boolean(
-      quote &&
-      quote.cartRevision === cart.revision &&
-      quote.destination.geographyVersion === geography.datasetVersion &&
-      quote.destination.divisionId === divisionId &&
-      quote.destination.districtId === districtId &&
-      quote.destination.upazilaId === (upazilaId || null),
-    );
-    if (matchesCurrentQuote && lookupState === "current") return;
-    const attemptKey = JSON.stringify([
-      cart.revision,
-      geography.datasetVersion,
-      divisionId,
-      districtId,
-      upazilaId || "",
-    ]);
-    if (automaticQuoteAttemptKey.current === attemptKey) return;
-
-    automaticQuoteAttemptKey.current = attemptKey;
-    setQuoting(true);
-    let active = true;
-    void requestQuote({
-      geographyVersion: geography.datasetVersion,
-      divisionId,
-      districtId,
-      ...(upazilaId ? { upazilaId } : {}),
-    })
-      .then((next) => {
-        if (!active) return;
-        if (!upazilaId) {
-          setUpazilaRequiredForDistrict((requiredDistrictId) =>
-            requiredDistrictId === districtId ? null : requiredDistrictId,
-          );
-        }
-        setError(null);
-        setQuote(next);
-        setLookupState("current");
-        setStatusRefresh((value) => value + 1);
-      })
-      .catch((reason: unknown) => {
-        if (!active) return;
-        setLookupState("unchecked");
-        handleQuoteFailure(
-          reason,
-          districtId,
-          "The delivery total could not be calculated.",
-        );
-      })
-      .finally(() => {
-        if (active) setQuoting(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [
-    cart.revision,
-    districtId,
-    divisionId,
-    geography,
-    handleQuoteFailure,
-    lookupState,
-    mode,
-    quote,
-    upazilaId,
-  ]);
   const hasUnavailableLines =
     cart.lines.some((line) => line.availability !== "available") ||
     cart.combos.some((combo) => combo.availability !== "available");
@@ -408,11 +258,8 @@ export function CartQuote({
           </p>
           {mode === "checkout" && divisionId && districtId && (
             <Button
-              disabled={quoting || isSubmitting}
-              onClick={() => {
-                automaticQuoteAttemptKey.current = null;
-                void handleSubmit(submitQuote)();
-              }}
+              disabled={quotePending}
+              onClick={() => void handleSubmit(submitQuote)()}
               size="sm"
               type="button"
               variant="outline"
@@ -422,7 +269,7 @@ export function CartQuote({
           )}
         </div>
       )}
-      {loadingLocations || loadingInitialQuote ? (
+      {geographyQuery.isLoading || initialQuoteQuery.isLoading ? (
         <DeliveryLocationLoadingSkeleton mode={mode} />
       ) : geography ? (
         <form
@@ -456,13 +303,7 @@ export function CartQuote({
                     field.onChange(nextDistrictId);
                     setValue("divisionId", nextDivisionId);
                     setValue("upazilaId", "");
-                    setUpazilaRequiredForDistrict(null);
-                    setQuote(null);
-                    setLookupState("unchecked");
-                    setQuoting(Boolean(nextDivisionId && nextDistrictId));
-                    setError(null);
-                    automaticQuoteAttemptKey.current = null;
-                    clearErrors("upazilaId");
+                    clearQuoteForNewLocation();
                   }}
                 >
                   <SelectTrigger
@@ -517,12 +358,7 @@ export function CartQuote({
                     value={field.value || null}
                     onValueChange={(value) => {
                       field.onChange(typeof value === "string" ? value : "");
-                      setQuote(null);
-                      setLookupState("unchecked");
-                      setQuoting(true);
-                      setError(null);
-                      clearErrors("upazilaId");
-                      automaticQuoteAttemptKey.current = null;
+                      clearQuoteForNewLocation();
                     }}
                   >
                     <SelectTrigger
@@ -653,6 +489,30 @@ export function CartQuote({
   );
 
   return deliveryLocation;
+}
+
+function quoteDestinationRef(quote: AuthoritativeQuote): QuoteDestinationRef {
+  const { geographyVersion, divisionId, districtId, upazilaId } =
+    quote.destination;
+  return {
+    geographyVersion,
+    divisionId,
+    districtId,
+    ...(upazilaId ? { upazilaId } : {}),
+  };
+}
+
+function sameDestination(
+  quote: AuthoritativeQuote,
+  destination: QuoteDestinationRef | null,
+): boolean {
+  return (
+    destination !== null &&
+    quote.destination.geographyVersion === destination.geographyVersion &&
+    quote.destination.divisionId === destination.divisionId &&
+    quote.destination.districtId === destination.districtId &&
+    (quote.destination.upazilaId ?? undefined) === destination.upazilaId
+  );
 }
 
 function QuoteRow({ label, amount }: { label: string; amount: number }) {
