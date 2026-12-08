@@ -903,57 +903,36 @@ export class CatalogService {
         )
         .limit(1);
       if (!product) throw new NotFoundException("Product not found");
-      const detail = await loadProductDetail(transaction, product);
-      const stockRows = detail.variants.length
-        ? await transaction
-            .select({
-              variantId: inventoryStockBalance.variantId,
-              inStock: sql<boolean>`${inventoryStockBalance.quantityOnHand} > ${inventoryStockBalance.quantityReserved}`,
-            })
-            .from(inventoryStockBalance)
-            .where(
-              inArray(
-                inventoryStockBalance.variantId,
-                detail.variants.map(({ id }) => id),
-              ),
-            )
-        : [];
-      const inStockByVariant = new Map(
-        stockRows.map(
-          ({ variantId, inStock }) => [variantId, inStock] as const,
-        ),
-      );
-      const variants = detail.variants.map(
-        ({ id, sku, color, sizeLabel, price, compareAtPrice }) => {
-          if (!price) {
-            throw new Error("Published product variant is missing its price.");
-          }
-          return {
-            id,
-            sku,
-            color,
-            sizeLabel,
-            price,
-            compareAtPrice,
-            inStock: inStockByVariant.get(id) ?? false,
-          };
-        },
-      );
-      return {
-        ...detail,
-        inStock:
-          detail.productType === "combo"
-            ? detail.combo !== null && comboHasAvailableSet(detail.combo)
-            : variants.some(({ inStock }) => inStock),
-        variants,
-        sizeGuide: detail.sizeGuide,
-      };
+      return loadPublishedProductDetail(transaction, product);
     });
     const imagesByProduct = await this.loadReadyProductImages([product.id]);
     return {
       ...product,
       images: imagesByProduct.get(product.id) ?? [],
     };
+  }
+
+  /** Every published product as the storefront shows it, for channel feeds. */
+  async listPublishedDetails(): Promise<CatalogProductDetail[]> {
+    const products = await this.database.db.transaction(async (transaction) => {
+      const rows = await transaction
+        .select()
+        .from(catalogProduct)
+        .where(and(...this.publishedProductEligibilityConditions()))
+        .orderBy(catalogProduct.id);
+      const details = [];
+      for (const row of rows) {
+        details.push(await loadPublishedProductDetail(transaction, row));
+      }
+      return details;
+    });
+    const imagesByProduct = await this.loadReadyProductImages(
+      products.map(({ id }) => id),
+    );
+    return products.map((product) => ({
+      ...product,
+      images: imagesByProduct.get(product.id) ?? [],
+    }));
   }
 
   async listForManagement(
@@ -1962,6 +1941,55 @@ async function reconcileVariants(
   }
 
   return pricingChanges;
+}
+
+async function loadPublishedProductDetail(
+  transaction: AuditTransaction,
+  product: typeof catalogProduct.$inferSelect,
+) {
+  const detail = await loadProductDetail(transaction, product);
+  const stockRows = detail.variants.length
+    ? await transaction
+        .select({
+          variantId: inventoryStockBalance.variantId,
+          inStock: sql<boolean>`${inventoryStockBalance.quantityOnHand} > ${inventoryStockBalance.quantityReserved}`,
+        })
+        .from(inventoryStockBalance)
+        .where(
+          inArray(
+            inventoryStockBalance.variantId,
+            detail.variants.map(({ id }) => id),
+          ),
+        )
+    : [];
+  const inStockByVariant = new Map(
+    stockRows.map(({ variantId, inStock }) => [variantId, inStock] as const),
+  );
+  const variants = detail.variants.map(
+    ({ id, sku, color, sizeLabel, price, compareAtPrice }) => {
+      if (!price) {
+        throw new Error("Published product variant is missing its price.");
+      }
+      return {
+        id,
+        sku,
+        color,
+        sizeLabel,
+        price,
+        compareAtPrice,
+        inStock: inStockByVariant.get(id) ?? false,
+      };
+    },
+  );
+  return {
+    ...detail,
+    inStock:
+      detail.productType === "combo"
+        ? detail.combo !== null && comboHasAvailableSet(detail.combo)
+        : variants.some(({ inStock }) => inStock),
+    variants,
+    sizeGuide: detail.sizeGuide,
+  };
 }
 
 async function loadProductDetail(

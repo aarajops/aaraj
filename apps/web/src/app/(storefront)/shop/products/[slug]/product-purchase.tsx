@@ -99,13 +99,13 @@ export function ProductPurchase({
   const displayedCompareAtPrice = selectedVariant
     ? selectedVariant.compareAtPrice
     : getCommonCompareAtPrice(lowestPriceVariants);
-  const viewItemPriceBdt =
-    selectedVariant?.price.amountBdt ??
-    (prices.length === 1 ? prices[0]! : null);
-  const viewItemVariant = selectedVariant
-    ? `${selectedVariant.color} / ${selectedVariant.sizeLabel}`
+  // Report a concrete variant so the event's id matches a Meta catalog item.
+  const viewedVariant = selectedVariant ?? inStockVariants[0] ?? variants[0];
+  const viewItemPriceBdt = viewedVariant?.price.amountBdt ?? null;
+  const viewItemVariant = viewedVariant
+    ? `${viewedVariant.color} / ${viewedVariant.sizeLabel}`
     : undefined;
-  const viewItemId = selectedVariant?.id ?? productId;
+  const viewItemId = viewedVariant?.id ?? productId;
   const viewItemKey = `${productId}:${viewItemId}`;
   const whatsappHref = supportPhone
     ? `https://wa.me/${supportPhone.replace(/\D/g, "")}?text=${encodeURIComponent(

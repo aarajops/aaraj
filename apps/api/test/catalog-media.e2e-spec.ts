@@ -644,9 +644,17 @@ describe("catalog media management", () => {
   });
 
   it("serves only hashed, processed derivatives for published products", async () => {
-    const uploaded = await upload(productId, {
-      commandId: randomUUID(),
-    }).expect(201);
+    // Large enough for Meta's 500 x 500 catalog image minimum.
+    const feedSizedPng = await sharp({
+      create: { width: 600, height: 800, channels: 3, background: "#ffffff" },
+    })
+      .png()
+      .toBuffer();
+    const uploaded = await upload(
+      productId,
+      { commandId: randomUUID() },
+      feedSizedPng,
+    ).expect(201);
     expect(uploaded.body.status).toBe("ready");
 
     const [stored] = await database.db
@@ -686,7 +694,7 @@ describe("catalog media management", () => {
     );
     expect(publicImage).toMatchObject({
       id: uploaded.body.id,
-      card: { src: imagePath, width: 2, height: 3 },
+      card: { src: imagePath, width: 480, height: 640 },
     });
 
     const served = await request(app.getHttpServer())
@@ -700,6 +708,27 @@ describe("catalog media management", () => {
 
     await request(app.getHttpServer())
       .get(imagePath.replace(card.sha256, "0".repeat(64)))
+      .expect(404);
+
+    const detail = stored?.derivatives.find(
+      (derivative) => derivative.rendition === "detail",
+    );
+    if (!detail) throw new Error("Processed media did not create a detail.");
+    const jpegPath = `/api/v1/catalog/media/${uploaded.body.id}/detail/${detail.sha256}.jpg`;
+    const feed = await request(app.getHttpServer())
+      .get("/api/v1/storefront/feeds/meta-catalog.csv")
+      .expect(200)
+      .expect("Content-Type", "text/csv; charset=utf-8");
+    expect(feed.text).toContain(`"${variantId}","${productId}"`);
+    expect(feed.text).toContain(`${jpegPath}"`);
+    const jpeg = await request(app.getHttpServer())
+      .get(jpegPath)
+      .expect(200)
+      .expect("Content-Type", "image/jpeg")
+      .expect("Cache-Control", "public, max-age=31536000, immutable");
+    expect(jpeg.body.subarray(0, 3).toString("hex")).toBe("ffd8ff");
+    await request(app.getHttpServer())
+      .get(jpegPath.replace(detail.sha256, "0".repeat(64)))
       .expect(404);
 
     await database.db
