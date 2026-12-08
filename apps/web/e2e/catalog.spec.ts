@@ -331,6 +331,20 @@ test("staff manages reusable size guides and apparel products safely", async ({
   await expect(
     page.getByText("Delivery & returns", { exact: true }),
   ).toHaveCount(0);
+  // WhatsApp opens the support chat with the product and a link back to it.
+  const productWhatsapp = new URL(
+    (await page
+      .getByRole("link", { name: /On WhatsApp$/ })
+      .getAttribute("href"))!,
+  );
+  expect(`${productWhatsapp.origin}${productWhatsapp.pathname}`).toBe(
+    "https://wa.me/8801712345678",
+  );
+  const productMessage = productWhatsapp.searchParams.get("text")!;
+  expect(productMessage).toContain("Aaraj E2E Tee");
+  expect(productMessage).toContain(
+    "http://localhost:3000/shop/products/aaraj-e2e-tee",
+  );
 
   await page.goto("/admin/catalog");
   const managedProducts = page.getByRole("main");
@@ -946,6 +960,24 @@ test("combo items are chosen one card at a time and the cart receives the chosen
   await expect(
     secondItemColors.getByRole("button", { name: "Red" }),
   ).toHaveAttribute("aria-pressed", "true");
+
+  // The WhatsApp message lists each chosen item under the combo and price.
+  const comboWhatsapp = new URL(
+    (await page
+      .getByRole("link", { name: "Order On WhatsApp" })
+      .getAttribute("href"))!,
+  );
+  expect(comboWhatsapp.searchParams.get("text")).toBe(
+    [
+      "Hi! I'd like to order:",
+      "",
+      "E2E Color and Size Combo (৳2,000)",
+      "1. Full Zip Jacket - Navy, M",
+      "2. Full Zip Jacket - Red, L",
+      "",
+      "http://localhost:3000/shop/products/e2e-combo",
+    ].join("\n"),
+  );
 
   const addRequest = page.waitForRequest(
     (request) =>

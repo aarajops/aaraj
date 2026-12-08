@@ -8,7 +8,12 @@ import { CURRENCY } from "@aaraj/contracts";
 import { ProductPrice } from "@/features/catalog/product-price";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
-import { sendEcommerceEvent } from "@/features/analytics/gtm-ecommerce";
+import {
+  sendEcommerceEvent,
+  variantEcommerceItem,
+} from "@/features/analytics/gtm-ecommerce";
+import { formatBdtPrice } from "@/lib/currency";
+import { whatsappLink } from "@/lib/whatsapp";
 import { Badge } from "@/components/ui/badge";
 import { SizeGuideTable } from "./size-guide-table";
 
@@ -17,6 +22,7 @@ type ProductVariant = CatalogProductDetail["variants"][number];
 export function ProductPurchase({
   productId,
   productName,
+  productUrl,
   supportPhone,
   variants,
   sizeGuide,
@@ -25,6 +31,7 @@ export function ProductPurchase({
 }: {
   productId: string;
   productName: string;
+  productUrl: string;
   supportPhone: string | null;
   variants: ProductVariant[];
   sizeGuide: CatalogSizeGuide | null;
@@ -107,17 +114,53 @@ export function ProductPurchase({
     : undefined;
   const viewItemId = viewedVariant?.id ?? productId;
   const viewItemKey = `${productId}:${viewItemId}`;
+  // Sold-out picks ask about availability instead of placing an order.
+  const whatsappSoldOut =
+    !hasAnyStock || (selectedVariant ? !selectedVariant.inStock : false);
+  const whatsappPageUrl = new URL(productUrl);
+  if (color) whatsappPageUrl.searchParams.set("color", color);
+  if (size) whatsappPageUrl.searchParams.set("size", size);
+  const whatsappChoice = [color, size].filter(Boolean).join(", ");
   const whatsappHref = supportPhone
-    ? `https://wa.me/${supportPhone.replace(/\D/g, "")}?text=${encodeURIComponent(
-        [
-          `Hi, I'm interested in ${productName}.`,
-          color ? `Color: ${color}.` : null,
-          size ? `Size: ${size}.` : null,
-        ]
-          .filter(Boolean)
-          .join(" "),
-      )}`
+    ? whatsappLink(
+        supportPhone,
+        whatsappSoldOut
+          ? [
+              `Hi! Is ${productName}${whatsappChoice ? ` (${whatsappChoice})` : ""} available again?`,
+              "",
+              whatsappPageUrl.toString(),
+            ]
+          : [
+              "Hi! I'd like to order:",
+              "",
+              productName,
+              color ? `Color: ${color}` : null,
+              size ? `Size: ${size}` : null,
+              selectedVariant &&
+                `Price: ${formatBdtPrice(selectedVariant.price)}`,
+              "",
+              whatsappPageUrl.toString(),
+            ],
+      )
     : null;
+  function trackWhatsappClick() {
+    sendEcommerceEvent("generate_lead", {
+      currency: CURRENCY,
+      value: selectedVariant?.price.amountBdt,
+      items: [
+        selectedVariant
+          ? variantEcommerceItem({
+              variantId: selectedVariant.id,
+              itemName: productName,
+              color: selectedVariant.color,
+              sizeLabel: selectedVariant.sizeLabel,
+              price: selectedVariant.price.amountBdt,
+              quantity: 1,
+            })
+          : { item_id: productId, item_name: productName, quantity: 1 },
+      ],
+    });
+  }
 
   useEffect(() => {
     if (viewedItemKey.current === viewItemKey) return;
@@ -312,6 +355,7 @@ export function ProductPurchase({
               "w-full bg-whatsapp text-white hover:bg-whatsapp hover:brightness-90",
           })}
           href={whatsappHref}
+          onClick={trackWhatsappClick}
           rel="noopener noreferrer"
           target="_blank"
         >
@@ -322,7 +366,7 @@ export function ProductPurchase({
             src="/whatsapp-glyph-white.svg"
             width={16}
           />
-          Order On WhatsApp
+          {whatsappSoldOut ? "Ask On WhatsApp" : "Order On WhatsApp"}
         </a>
       )}
       {sizeGuide && <SizeGuideTable sizeGuide={sizeGuide} />}
