@@ -892,20 +892,9 @@ test("combo items are chosen one card at a time and the cart receives the chosen
   const firstItem = page.getByRole("region", { name: "Item 1 of 2" });
   const secondItem = page.getByRole("region", { name: "Item 2 of 2" });
   // Each color is its own product in the catalog, but every item shows one
-  // style with that style's colors only. Few products switch by tapping.
-  const productButton = (item: typeof firstItem, name: string) =>
-    item.getByRole("button", { name, exact: true });
-  await expect(productButton(firstItem, "Full Zip Jacket")).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await expect(productButton(secondItem, "Half Zip Jacket")).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await expect(firstItem.getByText("Navy", { exact: true })).toBeVisible();
-  await expect(secondItem.getByText("Black", { exact: true })).toBeVisible();
-  await expect(page.getByRole("combobox")).toHaveCount(0);
+  // style with that style's colors only, one of each product by default.
+  await expect(firstItem.getByText("Full Zip Jacket - Navy")).toBeVisible();
+  await expect(secondItem.getByText("Half Zip Jacket - Black")).toBeVisible();
   const firstItemColors = firstItem.getByRole("group", {
     name: "Color for item 1",
   });
@@ -943,8 +932,14 @@ test("combo items are chosen one card at a time and the cart receives the chosen
   await expect(firstItemSizes.locator('[aria-pressed="true"]')).toHaveText("M");
   await expect(page.getByText(/^Choose a (size|color) for /)).toHaveCount(0);
 
-  // An item can repeat a product: two full-zips in different sizes.
-  await productButton(secondItem, "Full Zip Jacket").click();
+  // "Change" lets an item repeat a product: two full-zips in different sizes.
+  await secondItem
+    .getByRole("combobox", { name: "Change product for item 2" })
+    .click();
+  await page
+    .getByRole("option", { name: "Full Zip Jacket", exact: true })
+    .click();
+  await expect(secondItem.getByText("Full Zip Jacket - Red")).toBeVisible();
   await expect(secondItemSizes.locator('[aria-pressed="true"]')).toHaveText(
     "L",
   );

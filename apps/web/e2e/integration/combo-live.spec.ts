@@ -1028,9 +1028,11 @@ test("Combo management to partial COD fulfillment works through the real browser
     const comboSizes = (number: number) =>
       comboItem(number).getByRole("group", { name: `Size for item ${number}` });
     // Items start on different products: one of each style.
-    await expect(comboItem(1).getByRole("combobox")).toHaveText(fullZip.name);
-    await expect(comboItem(2).getByRole("combobox")).toHaveText(halfZip.name);
-    await expect(comboItem(3).getByRole("combobox")).toHaveText(hoodie.name);
+    const comboTitle = (number: number, name: string) =>
+      comboItem(number).getByText(new RegExp(`^${name} - `));
+    await expect(comboTitle(1, fullZip.name)).toBeVisible();
+    await expect(comboTitle(2, halfZip.name)).toBeVisible();
+    await expect(comboTitle(3, hoodie.name)).toBeVisible();
     // No "Choose a size" hint; Add to cart points to the missing size instead.
     await expect(
       customerPage.getByText(/^Choose a (size|color) for /),
@@ -1060,9 +1062,11 @@ test("Combo management to partial COD fulfillment works through the real browser
     await expect(comboSizes(3).locator('[aria-pressed="true"]')).toHaveCount(0);
 
     // Any item can switch product; this set takes a second full-zip in M.
-    await comboItem(3).getByRole("combobox").click();
+    await comboItem(3)
+      .getByRole("combobox", { name: "Change product for item 3" })
+      .click();
     await customerPage.getByRole("option", { name: fullZip.name }).click();
-    await expect(comboItem(3).getByRole("combobox")).toHaveText(fullZip.name);
+    await expect(comboTitle(3, fullZip.name)).toBeVisible();
     await comboSizes(3).getByRole("button", { name: "M", exact: true }).click();
     await expect(
       comboColors(3).getByRole("button", { name: "Navy" }),

@@ -22,7 +22,6 @@ import {
   SelectContent,
   SelectItem,
   SelectTrigger,
-  SelectValue,
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
@@ -449,12 +448,6 @@ export function ComboPurchase({
             // Sold-out colors are hidden; colors missing the size are dimmed.
             const colors = availableColors(style);
             const swatches = getColorSwatches(style, colors);
-            // The product picker replaces the "Name - Color" title, so name
-            // the color unless text color chips already show it.
-            const showColorName =
-              styles.length > 1 &&
-              Boolean(slot.color) &&
-              (colors.length < 2 || swatches !== null);
             const sizes = orderedSizes(
               style.components.flatMap(({ variants }) =>
                 variants.map(({ sizeLabel }) => sizeLabel),
@@ -468,40 +461,15 @@ export function ComboPurchase({
                 data-slot-index={slotIndex}
                 key={slotIndex}
               >
-                <div>
-                  {styles.length > 1 && styles.length <= 3 ? (
-                    // Any item can take any product (two jackets, or one jacket
-                    // in two sizes). Chips for a few products, a dropdown beyond.
-                    <fieldset data-slot-step="product">
-                      <legend className="sr-only">
-                        Product for item {itemNumber}
-                      </legend>
-                      <div className="flex flex-wrap gap-2">
-                        {styles.map((option) => {
-                          const pressed = option.key === style.key;
-                          return (
-                            <Button
-                              aria-pressed={pressed}
-                              className="h-auto min-h-8 py-1.5 whitespace-normal"
-                              disabled={
-                                !pressed && availableColors(option).length === 0
-                              }
-                              key={option.key}
-                              onClick={() =>
-                                chooseSlotStyle(slotIndex, option.key)
-                              }
-                              size="sm"
-                              type="button"
-                              variant={pressed ? "default" : "outline"}
-                            >
-                              {option.name}
-                            </Button>
-                          );
-                        })}
-                      </div>
-                    </fieldset>
-                  ) : styles.length > 3 ? (
-                    <div className="min-w-0 flex-1" data-slot-step="product">
+                <div className="flex items-start justify-between gap-3">
+                  <p className="text-sm font-medium">
+                    {style.name}
+                    {slot.color && ` - ${slot.color}`}
+                  </p>
+                  {styles.length > 1 && (
+                    // Any item can switch product: two jackets, or one jacket
+                    // in two sizes. Most shoppers keep the default.
+                    <div className="shrink-0" data-slot-step="product">
                       <Select
                         items={styles.map(({ key, name }) => ({
                           label: name,
@@ -514,14 +482,15 @@ export function ComboPurchase({
                         value={style.key}
                       >
                         <SelectTrigger
-                          aria-label={`Product for item ${itemNumber}`}
-                          className="h-auto min-h-10 py-2 text-left font-medium"
+                          aria-label={`Change product for item ${itemNumber}`}
+                          className="h-auto w-auto gap-1 border-0 bg-transparent px-0 font-medium text-primary hover:underline"
                         >
-                          <SelectValue className="line-clamp-2 whitespace-normal" />
+                          Change
                         </SelectTrigger>
                         <SelectContent
+                          align="end"
                           alignItemWithTrigger={false}
-                          className="w-[var(--anchor-width)]"
+                          className="w-max max-w-[calc(100vw-2.5rem)]"
                         >
                           {styles.map((option) => (
                             <SelectItem
@@ -538,75 +507,64 @@ export function ComboPurchase({
                         </SelectContent>
                       </Select>
                     </div>
-                  ) : (
-                    <p className="text-sm font-medium">
-                      {style.name}
-                      {slot.color && ` - ${slot.color}`}
-                    </p>
-                  )}
-                  {isSlotReady(slotIndex) && (
-                    <span className="sr-only">Item {itemNumber} ready</span>
                   )}
                 </div>
-                {(colors.length > 1 || showColorName) && (
+                {isSlotReady(slotIndex) && (
+                  <span className="sr-only">Item {itemNumber} ready</span>
+                )}
+                {colors.length > 1 && (
                   <fieldset data-slot-step="color">
                     <legend className="sr-only">
                       Color for item {itemNumber}
                     </legend>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {colors.length > 1 &&
-                        colors.map((color, colorIndex) => {
-                          const selected = sameOption(slot.color, color);
-                          const available =
-                            !slot.size ||
-                            colorsInSize(style, slot.size).some((option) =>
-                              sameOption(option, color),
-                            );
-                          const swatch = swatches?.[colorIndex];
-                          return swatch ? (
-                            <button
-                              aria-label={color}
-                              aria-pressed={selected}
-                              className={`relative size-11 overflow-hidden rounded-md border bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 ${selected ? "border-transparent ring-2 ring-primary ring-offset-2 ring-offset-background" : "border-border"}`}
-                              disabled={!available && !selected}
-                              key={color}
-                              onClick={() => chooseSlotColor(slotIndex, color)}
-                              title={color}
-                              type="button"
-                            >
-                              <Image
-                                alt=""
-                                className="object-contain"
-                                fill
-                                sizes="44px"
-                                src={swatch.card.src}
-                              />
-                            </button>
-                          ) : (
-                            <Button
-                              aria-pressed={selected}
-                              className={
-                                available || selected
-                                  ? undefined
-                                  : "relative border-border/50 text-muted-foreground/50 disabled:opacity-100"
-                              }
-                              disabled={!available && !selected}
-                              key={color}
-                              onClick={() => chooseSlotColor(slotIndex, color)}
-                              size="sm"
-                              type="button"
-                              variant={selected ? "default" : "outline"}
-                            >
-                              {color}
-                              {!available && !selected && <StrikeThrough />}
-                            </Button>
+                    <div className="flex flex-wrap gap-2">
+                      {colors.map((color, colorIndex) => {
+                        const selected = sameOption(slot.color, color);
+                        const available =
+                          !slot.size ||
+                          colorsInSize(style, slot.size).some((option) =>
+                            sameOption(option, color),
                           );
-                        })}
-                      {showColorName && (
-                        <span className="text-sm text-muted-foreground">
-                          {slot.color}
-                        </span>
-                      )}
+                        const swatch = swatches?.[colorIndex];
+                        return swatch ? (
+                          <button
+                            aria-label={color}
+                            aria-pressed={selected}
+                            className={`relative size-11 overflow-hidden rounded-md border bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 ${selected ? "border-transparent ring-2 ring-primary ring-offset-2 ring-offset-background" : "border-border"}`}
+                            disabled={!available && !selected}
+                            key={color}
+                            onClick={() => chooseSlotColor(slotIndex, color)}
+                            title={color}
+                            type="button"
+                          >
+                            <Image
+                              alt=""
+                              className="object-contain"
+                              fill
+                              sizes="44px"
+                              src={swatch.card.src}
+                            />
+                          </button>
+                        ) : (
+                          <Button
+                            aria-pressed={selected}
+                            className={
+                              available || selected
+                                ? undefined
+                                : "relative border-border/50 text-muted-foreground/50 disabled:opacity-100"
+                            }
+                            disabled={!available && !selected}
+                            key={color}
+                            onClick={() => chooseSlotColor(slotIndex, color)}
+                            size="sm"
+                            type="button"
+                            variant={selected ? "default" : "outline"}
+                          >
+                            {color}
+                            {!available && !selected && <StrikeThrough />}
+                          </Button>
+                        );
+                      })}
                     </div>
                   </fieldset>
                 )}
