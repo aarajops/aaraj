@@ -2,7 +2,12 @@ import { sendGTMEvent } from "@next/third-parties/google";
 import type { CURRENCY } from "@aaraj/contracts";
 
 export type EcommerceEvent =
-  "view_item" | "view_cart" | "add_to_cart" | "begin_checkout" | "purchase";
+  | "view_item"
+  | "view_cart"
+  | "add_to_cart"
+  | "begin_checkout"
+  | "purchase"
+  | "generate_lead";
 
 export type EcommerceItem = {
   item_id?: string;

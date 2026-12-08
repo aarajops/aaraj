@@ -41,7 +41,7 @@ const publicStorefrontSettings = {
   seoDescription: null,
   announcementEnabled: false,
   announcementText: null,
-  supportPhone: null,
+  supportPhone: "+8801712345678",
   supportEmail: null,
   businessAddress: null,
   logo: null,

@@ -124,7 +124,12 @@ export default async function ProductPage({
   if (product.productType === "combo" && !product.combo) notFound();
   const initialColor = singleQueryValue(query.color);
   const initialSize = singleQueryValue(query.size);
-  const jsonLd = createProductGroupJsonLd(product, getStorefrontOrigin());
+  const origin = getStorefrontOrigin();
+  const jsonLd = createProductGroupJsonLd(product, origin);
+  const productUrl = new URL(
+    `/shop/products/${product.slug}`,
+    origin,
+  ).toString();
 
   return (
     <main className="container mx-auto flex-1 px-5 pt-6 pb-16 text-foreground sm:py-14">
@@ -206,6 +211,7 @@ export default async function ProductPage({
                 initialSize={initialSize}
                 productId={product.id}
                 productName={product.name}
+                productUrl={productUrl}
                 supportPhone={storefrontSettings.supportPhone}
                 combo={product.combo}
                 inStock={product.inStock}
@@ -235,6 +241,7 @@ export default async function ProductPage({
                     initialSize={initialSize}
                     productId={product.id}
                     productName={product.name}
+                    productUrl={productUrl}
                     supportPhone={storefrontSettings.supportPhone}
                     sizeGuide={product.sizeGuide}
                     variants={product.variants}

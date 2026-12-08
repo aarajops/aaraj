@@ -10,6 +10,7 @@ import type {
   CatalogSizeGuide,
 } from "@aaraj/contracts";
 import {
+  CURRENCY,
   getComboRegularPrice,
   MAX_CART_QUANTITY_PER_VARIANT,
 } from "@aaraj/contracts";
@@ -27,7 +28,9 @@ import { Spinner } from "@/components/ui/spinner";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import { useCartSheet, useCartStore } from "@/features/cart/cart-provider";
 import { ProductPrice } from "@/features/catalog/product-price";
+import { sendEcommerceEvent } from "@/features/analytics/gtm-ecommerce";
 import { formatBdtPrice } from "@/lib/currency";
+import { whatsappLink } from "@/lib/whatsapp";
 import { SizeGuideTable } from "./size-guide-table";
 
 type ComboComponent = CatalogCombo["components"][number];
@@ -46,6 +49,7 @@ export function ComboPurchase({
   heading,
   productId,
   productName,
+  productUrl,
   supportPhone,
   combo,
   initialCompareAtPrice,
@@ -56,6 +60,7 @@ export function ComboPurchase({
   heading: ReactNode;
   productId: string;
   productName: string;
+  productUrl: string;
   supportPhone: string | null;
   combo: CatalogCombo;
   initialCompareAtPrice: CatalogPrice | null;
@@ -214,24 +219,41 @@ export function ComboPurchase({
         ),
       )
     : initialCompareAtPrice;
-  // Same WhatsApp ordering as single products, with the chosen items when ready.
+  // Same WhatsApp ordering as single products, listing the chosen items.
   const whatsappHref = supportPhone
-    ? `https://wa.me/${supportPhone.replace(/\D/g, "")}?text=${encodeURIComponent(
-        [
-          `Hi, I'd like to order ${productName}.`,
-          complete
-            ? selectedItems
-                .map(
-                  ({ component, variant }) =>
-                    `${getStyleName(component)} (${variant.color}, ${variant.sizeLabel})`,
-                )
-                .join(" + ")
-            : null,
-        ]
-          .filter(Boolean)
-          .join(" "),
-      )}`
+    ? whatsappLink(
+        supportPhone,
+        inStock
+          ? [
+              "Hi! I'd like to order:",
+              "",
+              `${productName} (${formatBdtPrice(combo.price)})`,
+              ...(complete
+                ? selectedItems.map(
+                    ({ component, variant }, index) =>
+                      `${index + 1}. ${getStyleName(component)} - ${variant.color}, ${variant.sizeLabel}`,
+                  )
+                : []),
+              "",
+              productUrl,
+            ]
+          : [`Hi! Is ${productName} available again?`, "", productUrl],
+      )
     : null;
+  function trackWhatsappClick() {
+    sendEcommerceEvent("generate_lead", {
+      currency: CURRENCY,
+      value: combo.price.amountBdt,
+      items: [
+        {
+          item_id: productId,
+          item_name: productName,
+          price: combo.price.amountBdt,
+          quantity: 1,
+        },
+      ],
+    });
+  }
   const savingsBdt = Math.max(
     0,
     (displayedCompareAtPrice?.amountBdt ?? 0) - combo.price.amountBdt,
@@ -807,6 +829,7 @@ export function ComboPurchase({
               "w-full bg-whatsapp text-white hover:bg-whatsapp hover:brightness-90",
           })}
           href={whatsappHref}
+          onClick={trackWhatsappClick}
           rel="noopener noreferrer"
           target="_blank"
         >
@@ -817,7 +840,7 @@ export function ComboPurchase({
             src="/whatsapp-glyph-white.svg"
             width={16}
           />
-          Order On WhatsApp
+          {inStock ? "Order On WhatsApp" : "Ask On WhatsApp"}
         </a>
       )}
       {status && (
