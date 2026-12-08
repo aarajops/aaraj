@@ -354,14 +354,7 @@ export const productFormSchema = z
               });
               continue;
             }
-            if (issue.path[0] === "itemCount") {
-              context.addIssue({
-                code: "custom",
-                path: ["comboItemCount"],
-                message: issue.message,
-              });
-              continue;
-            }
+            if (issue.path[0] === "itemCount") continue;
             if (
               issue.path[0] === "components" &&
               typeof componentIndex === "number" &&
