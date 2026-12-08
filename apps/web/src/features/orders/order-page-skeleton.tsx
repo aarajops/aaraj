@@ -17,44 +17,56 @@ function LoadingRegion({
   );
 }
 
-function CheckoutLocationSkeleton() {
+function CheckoutStepSkeleton({
+  children,
+  step,
+  title,
+}: {
+  children: ReactNode;
+  step: number;
+  title: string;
+}) {
   return (
-    <section className="min-w-0">
-      <h2 className="text-xl font-semibold">Delivery location</h2>
-      <div className="mt-5 grid gap-4 sm:grid-cols-2">
-        {[0, 1].map((field) => (
-          <div className="grid gap-2" key={field}>
-            <Skeleton className="h-4 w-20" />
-            <Skeleton className="h-10 w-full rounded-lg border border-input bg-muted/50" />
-          </div>
-        ))}
-      </div>
+    <section className="grid content-start gap-5">
+      <h2 className="flex items-center gap-3 text-xl font-semibold">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-sm text-primary-foreground">
+          {step}
+        </span>
+        {title}
+      </h2>
+      {children}
     </section>
   );
 }
 
-function DeliveryDetailsSkeleton() {
+function FieldSkeleton({ tall = false }: { tall?: boolean }) {
   return (
-    <section className="grid content-start gap-5">
-      <div>
-        <h2 className="text-xl font-semibold">Delivery details</h2>
-      </div>
-      <div className="grid gap-2">
-        <Skeleton className="h-4 w-28" />
-        <Skeleton className="h-8 w-full rounded-lg border border-input bg-muted/50" />
-      </div>
-      <div className="grid gap-2">
-        <Skeleton className="h-4 w-48 max-w-full" />
-        <Skeleton className="h-8 w-full rounded-lg border border-input bg-muted/50" />
-        <Skeleton className="h-4 w-full max-w-sm" />
-      </div>
-      <div className="grid gap-2">
-        <Skeleton className="h-4 w-48 max-w-full" />
-        <Skeleton className="h-16 w-full rounded-lg border border-input bg-muted/50" />
-        <Skeleton className="h-4 w-full max-w-lg" />
-        <Skeleton className="h-4 w-3/4 max-w-md" />
-      </div>
-    </section>
+    <div className="grid gap-2">
+      <Skeleton className="h-4 w-28" />
+      <Skeleton
+        className={`w-full rounded-lg border border-input bg-muted/50 ${tall ? "h-16" : "h-10"}`}
+      />
+    </div>
+  );
+}
+
+function CheckoutFormSkeleton() {
+  return (
+    <div className="grid content-start gap-10">
+      <CheckoutStepSkeleton step={1} title="Contact">
+        <FieldSkeleton />
+        <FieldSkeleton />
+      </CheckoutStepSkeleton>
+      <CheckoutStepSkeleton step={2} title="Delivery">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FieldSkeleton />
+        </div>
+        <FieldSkeleton tall />
+      </CheckoutStepSkeleton>
+      <CheckoutStepSkeleton step={3} title="Payment">
+        <Skeleton className="h-18 w-full rounded-lg" />
+      </CheckoutStepSkeleton>
+    </div>
   );
 }
 
@@ -64,20 +76,16 @@ function CheckoutSummarySkeleton() {
       <h2 className="text-xl font-semibold">Order summary</h2>
       <ul className="mt-4 divide-y divide-border">
         {[0, 1].map((line) => (
-          <li
-            className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-4 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
-            key={line}
-          >
-            <Skeleton className="size-8 rounded-lg" />
-            <div className="col-start-2 row-span-2 flex min-w-0 items-center gap-3 sm:row-span-1">
-              <Skeleton className="size-16 shrink-0 rounded-md" />
-              <div className="grid min-w-0 flex-1 gap-2">
+          <li className="flex gap-3 py-4" key={line}>
+            <Skeleton className="size-16 shrink-0 rounded-md" />
+            <div className="grid min-w-0 flex-1 content-start gap-2">
+              <div className="flex justify-between gap-3">
                 <Skeleton className="h-4 w-full max-w-40" />
-                <Skeleton className="h-4 w-24" />
+                <Skeleton className="h-4 w-14" />
               </div>
+              <Skeleton className="h-4 w-24" />
+              <Skeleton className="h-8 w-28 rounded-lg" />
             </div>
-            <Skeleton className="col-start-3 row-start-2 h-8 w-20 justify-self-end rounded-lg sm:row-start-1" />
-            <Skeleton className="col-start-3 row-start-1 h-4 w-14 justify-self-end sm:col-start-4" />
           </li>
         ))}
       </ul>
@@ -110,10 +118,7 @@ export function CheckoutPageSkeleton() {
         </div>
         <LoadingRegion label="checkout">
           <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,0.8fr)] lg:gap-12">
-            <div className="grid content-start gap-8">
-              <CheckoutLocationSkeleton />
-              <DeliveryDetailsSkeleton />
-            </div>
+            <CheckoutFormSkeleton />
             <CheckoutSummarySkeleton />
           </div>
         </LoadingRegion>

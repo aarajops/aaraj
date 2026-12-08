@@ -39,7 +39,8 @@ import type { Cart } from "@aaraj/contracts";
 type LookupState = QuoteLookup["status"] | "unchecked";
 
 const quoteLocationFormSchema = z.object({
-  divisionId: z.string().min(1, "Choose a division."),
+  // Filled from the chosen district; shoppers never pick a division.
+  divisionId: z.string().min(1, "Choose a district."),
   districtId: z.string().min(1, "Choose a district."),
   upazilaId: z.string(),
 });
@@ -142,20 +143,14 @@ export function CartQuote({
     };
   }, [bootstrapQuoteId, setValue]);
 
-  const divisions = useMemo(
-    () =>
-      geography?.locations.filter(
-        (location) => location.level === "division",
-      ) ?? [],
-    [geography],
-  );
   const districts = useMemo(
     () =>
-      geography?.locations.filter(
-        (location) =>
-          location.level === "district" && location.parentId === divisionId,
-      ) ?? [],
-    [geography, divisionId],
+      (
+        geography?.locations.filter(
+          (location) => location.level === "district",
+        ) ?? []
+      ).sort((left, right) => left.name.localeCompare(right.name, "bn")),
+    [geography],
   );
   const upazilas = useMemo(
     () =>
@@ -391,14 +386,15 @@ export function CartQuote({
       }
       className={
         mode === "checkout"
-          ? "min-w-0"
+          ? "min-w-0 space-y-4"
           : "mt-8 rounded-2xl border border-border p-5 sm:p-7"
       }
       id="delivery-and-order-total"
     >
-      <h2 className="text-xl font-semibold">
-        {mode === "checkout" ? "Delivery location" : "Delivery and order total"}
-      </h2>
+      {/* Checkout puts this inside its own "Delivery address" step. */}
+      {mode === "cart" && (
+        <h2 className="text-xl font-semibold">Delivery and order total</h2>
+      )}
       {hasUnavailableLines && (
         <p className="mt-4 text-sm text-destructive" role="status">
           Remove unavailable or out-of-stock items from your cart before
@@ -430,72 +426,10 @@ export function CartQuote({
         <DeliveryLocationLoadingSkeleton mode={mode} />
       ) : geography ? (
         <form
-          className="mt-5 grid gap-4 sm:grid-cols-2"
+          className={`grid gap-4 sm:grid-cols-2 ${mode === "cart" ? "mt-5" : ""}`}
           noValidate
           onSubmit={handleSubmit(submitQuote)}
         >
-          <Field>
-            <FieldLabel id="quote-division-label" htmlFor="quote-division">
-              Division
-            </FieldLabel>
-            <Controller
-              control={control}
-              name="divisionId"
-              render={({ field }) => (
-                <Select
-                  items={[
-                    { label: "Choose division", value: null },
-                    ...divisions.map((location) => ({
-                      label: location.name,
-                      value: location.id,
-                    })),
-                  ]}
-                  value={field.value || null}
-                  onValueChange={(value) => {
-                    field.onChange(typeof value === "string" ? value : "");
-                    setValue("districtId", "");
-                    setValue("upazilaId", "");
-                    setUpazilaRequiredForDistrict(null);
-                    setQuote(null);
-                    setLookupState("unchecked");
-                    setQuoting(false);
-                    setError(null);
-                    automaticQuoteAttemptKey.current = null;
-                    clearErrors(["districtId", "upazilaId"]);
-                  }}
-                >
-                  <SelectTrigger
-                    id="quote-division"
-                    aria-labelledby="quote-division-label"
-                    aria-invalid={Boolean(locationErrors.divisionId)}
-                    aria-describedby={
-                      locationErrors.divisionId
-                        ? "quote-division-error"
-                        : undefined
-                    }
-                    aria-required="true"
-                    ref={field.ref}
-                    onBlur={field.onBlur}
-                  >
-                    <SelectValue placeholder="Choose division" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={null}>Choose division</SelectItem>
-                    {divisions.map((location) => (
-                      <SelectItem key={location.id} value={location.id}>
-                        {location.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            />
-            {locationErrors.divisionId?.message && (
-              <FieldError id="quote-division-error">
-                {locationErrors.divisionId.message}
-              </FieldError>
-            )}
-          </Field>
           <Field>
             <FieldLabel id="quote-district-label" htmlFor="quote-district">
               District
@@ -512,17 +446,20 @@ export function CartQuote({
                       value: location.id,
                     })),
                   ]}
-                  disabled={!divisionId}
                   value={field.value || null}
                   onValueChange={(value) => {
                     const nextDistrictId =
                       typeof value === "string" ? value : "";
+                    const nextDivisionId =
+                      districts.find(({ id }) => id === nextDistrictId)
+                        ?.parentId ?? "";
                     field.onChange(nextDistrictId);
+                    setValue("divisionId", nextDivisionId);
                     setValue("upazilaId", "");
                     setUpazilaRequiredForDistrict(null);
                     setQuote(null);
                     setLookupState("unchecked");
-                    setQuoting(Boolean(divisionId && nextDistrictId));
+                    setQuoting(Boolean(nextDivisionId && nextDistrictId));
                     setError(null);
                     automaticQuoteAttemptKey.current = null;
                     clearErrors("upazilaId");

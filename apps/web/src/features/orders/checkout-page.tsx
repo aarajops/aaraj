@@ -1,8 +1,14 @@
 "use client";
 
 import Image from "next/image";
-import { Minus, Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Banknote, Minus, Plus } from "lucide-react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -423,15 +429,9 @@ function SinglePageCheckout({
 
         {ready && (cart.lines.length > 0 || cart.combos.length > 0) && (
           <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,0.8fr)] lg:gap-12">
-            <div className="grid content-start gap-8">
-              <CartQuote
-                cart={cart}
-                initialQuoteId={initialQuoteId}
-                mode="checkout"
-                onCurrentQuoteChange={receiveCurrentQuote}
-                onQuotePendingChange={setQuotePending}
-              />
+            <div className="grid content-start gap-10">
               <form
+                aria-labelledby="checkout-contact-heading"
                 className="grid content-start gap-5"
                 id="checkout-address-form"
                 noValidate
@@ -439,9 +439,20 @@ function SinglePageCheckout({
                   void handleSubmit(submit)(event);
                 }}
               >
+                {checkoutError && (
+                  <p
+                    className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
+                    role="alert"
+                  >
+                    {checkoutError}
+                  </p>
+                )}
                 <div>
-                  <h2 className="text-xl font-semibold">Delivery details</h2>
-                  <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                  <CheckoutStepHeading id="checkout-contact-heading" step={1}>
+                    Contact
+                  </CheckoutStepHeading>
+                  {/* Shown where details are entered, since they are saved as typed. */}
+                  <p className="mt-2 text-xs leading-5 text-muted-foreground">
                     We save the details you enter here so our team can call you
                     to help complete your order, even if you don&apos;t place
                     it. Unfinished checkout details are deleted after 7 days.{" "}
@@ -453,14 +464,6 @@ function SinglePageCheckout({
                     </Link>
                   </p>
                 </div>
-                {checkoutError && (
-                  <p
-                    className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
-                    role="alert"
-                  >
-                    {checkoutError}
-                  </p>
-                )}
                 <Field>
                   <FieldLabel htmlFor="checkout-recipient-name">
                     Full name
@@ -525,6 +528,23 @@ function SinglePageCheckout({
                     </FieldError>
                   )}
                 </Field>
+              </form>
+              {/* The location picker is its own form, so the address field
+                  joins the checkout form through its form attribute. */}
+              <section
+                aria-labelledby="checkout-delivery-heading"
+                className="grid content-start gap-5"
+              >
+                <CheckoutStepHeading id="checkout-delivery-heading" step={2}>
+                  Delivery
+                </CheckoutStepHeading>
+                <CartQuote
+                  cart={cart}
+                  initialQuoteId={initialQuoteId}
+                  mode="checkout"
+                  onCurrentQuoteChange={receiveCurrentQuote}
+                  onQuotePendingChange={setQuotePending}
+                />
                 <Field>
                   <FieldLabel htmlFor="checkout-doorstep-details">
                     Delivery address
@@ -535,6 +555,7 @@ function SinglePageCheckout({
                   </FieldLabel>
                   <Textarea
                     id="checkout-doorstep-details"
+                    form="checkout-address-form"
                     autoComplete="street-address"
                     maxLength={400}
                     placeholder="Area, house/street, nearby landmark"
@@ -553,7 +574,27 @@ function SinglePageCheckout({
                     </FieldError>
                   )}
                 </Field>
-              </form>
+              </section>
+              <section
+                aria-labelledby="checkout-payment-heading"
+                className="grid content-start gap-5"
+              >
+                <CheckoutStepHeading id="checkout-payment-heading" step={3}>
+                  Payment
+                </CheckoutStepHeading>
+                <div className="flex items-center gap-3 rounded-lg border border-border p-4">
+                  <Banknote
+                    aria-hidden="true"
+                    className="size-5 shrink-0 text-primary"
+                  />
+                  <div>
+                    <p className="text-sm font-medium">Cash on delivery</p>
+                    <p className="text-sm text-muted-foreground">
+                      Pay in cash when you receive your order.
+                    </p>
+                  </div>
+                </div>
+              </section>
             </div>
             <CheckoutOrderSummary
               cart={cart}
@@ -587,6 +628,17 @@ function CheckoutOrderSummary({
   const hasUnavailableLines =
     cart.lines.some((line) => line.availability !== "available") ||
     cart.combos.some((combo) => combo.availability !== "available");
+  // Known before delivery is quoted; the quote's figure replaces it once ready.
+  const subtotalBdt =
+    quote?.merchandiseGrossBdt ??
+    cart.lines.reduce(
+      (total, line) => total + line.product.unitPriceBdt * line.quantity,
+      0,
+    ) +
+      cart.combos.reduce(
+        (total, combo) => total + combo.unitPriceBdt * combo.quantity,
+        0,
+      );
   return (
     <aside
       aria-label="Order summary"
@@ -607,110 +659,73 @@ function CheckoutOrderSummary({
           const compareAtPriceBdt = quotedLine
             ? quotedLine.compareAtPriceBdt
             : line.product.compareAtPriceBdt;
+          const itemLabel = `${productName}, ${color}, ${sizeLabel}`;
 
           return (
-            <li
-              className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-4 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
-              key={line.variantId}
-            >
-              <Button
-                aria-label={`Remove ${productName}, ${color}, ${sizeLabel}`}
-                title={`Remove ${productName}, ${color}, ${sizeLabel}`}
-                className="row-span-2 text-muted-foreground hover:text-destructive sm:row-span-1"
-                disabled={isCartMutating || isSubmitting}
-                onClick={() => void removeCartLine(line.variantId)}
-                size="icon-sm"
-                type="button"
-                variant="ghost"
-              >
-                <Trash2 aria-hidden="true" />
-              </Button>
-              <div className="col-start-2 row-span-2 flex min-w-0 items-center gap-3 sm:row-span-1">
-                {line.image && (
-                  <Image
-                    alt={line.image.altText}
-                    className="size-16 shrink-0 rounded-md object-cover"
-                    height={line.image.height}
-                    sizes="4rem"
-                    src={line.image.src}
-                    unoptimized
-                    width={line.image.width}
-                  />
-                )}
-                <div className="min-w-0">
+            <li className="flex gap-3 py-4" key={line.variantId}>
+              {line.image && (
+                <Image
+                  alt={line.image.altText}
+                  className="size-16 shrink-0 rounded-md object-cover"
+                  height={line.image.height}
+                  sizes="4rem"
+                  src={line.image.src}
+                  unoptimized
+                  width={line.image.width}
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-start justify-between gap-3">
                   <p className="font-medium">{productName}</p>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    {color} · {sizeLabel}
-                  </p>
-                  {line.availability === "out_of_stock" && (
-                    <p className="mt-1 text-sm text-destructive">Stock out</p>
-                  )}
-                  {line.availability === "unavailable" && (
-                    <p className="mt-1 text-sm text-destructive">
-                      No longer available
+                  <div className="shrink-0 text-right tabular-nums">
+                    <p className="font-medium whitespace-nowrap">
+                      {formatBdtPrice({ amountBdt: lineAmountBdt })}
                     </p>
-                  )}
+                    {compareAtPriceBdt !== null &&
+                      compareAtPriceBdt >
+                        (quotedLine?.unitPriceBdt ??
+                          line.product.unitPriceBdt) && (
+                        <del className="text-xs text-muted-foreground">
+                          {formatBdtPrice({
+                            amountBdt: compareAtPriceBdt * line.quantity,
+                          })}
+                        </del>
+                      )}
+                  </div>
                 </div>
-              </div>
-              <div
-                aria-label={`Quantity for ${productName}, ${color}, ${sizeLabel}`}
-                className="col-start-3 row-start-2 inline-flex h-8 items-center justify-self-end rounded-lg border border-input px-0.5 sm:row-start-1"
-                role="group"
-              >
-                <Button
-                  aria-label={`Decrease quantity for ${productName}, ${color}, ${sizeLabel}`}
-                  disabled={
-                    isCartMutating ||
-                    isSubmitting ||
-                    line.availability !== "available" ||
-                    line.quantity <= 1
-                  }
-                  onClick={() =>
-                    void setCartLine(line.variantId, line.quantity - 1)
-                  }
-                  size="icon-xs"
-                  type="button"
-                  variant="ghost"
-                >
-                  <Minus aria-hidden="true" />
-                </Button>
-                <span
-                  aria-live="polite"
-                  className="min-w-7 text-center text-sm tabular-nums"
-                >
-                  {line.quantity}
-                </span>
-                <Button
-                  aria-label={`Increase quantity for ${productName}, ${color}, ${sizeLabel}`}
-                  disabled={
-                    isCartMutating ||
-                    isSubmitting ||
-                    line.availability !== "available" ||
-                    line.quantity >= MAX_CART_QUANTITY_PER_VARIANT
-                  }
-                  onClick={() =>
-                    void setCartLine(line.variantId, line.quantity + 1)
-                  }
-                  size="icon-xs"
-                  type="button"
-                  variant="ghost"
-                >
-                  <Plus aria-hidden="true" />
-                </Button>
-              </div>
-              <div className="col-start-3 row-start-1 grid shrink-0 justify-items-end gap-0.5 text-right tabular-nums sm:col-start-4">
-                <p className="whitespace-nowrap font-medium">
-                  {formatBdtPrice({ amountBdt: lineAmountBdt })}
+                <p className="text-sm text-muted-foreground">
+                  {describeVariant(productName, color, sizeLabel)}
                 </p>
-                {compareAtPriceBdt !== null &&
-                  compareAtPriceBdt >
-                    (quotedLine?.unitPriceBdt ?? line.product.unitPriceBdt) && (
-                    <del className="text-xs text-muted-foreground">
-                      {formatBdtPrice({
-                        amountBdt: compareAtPriceBdt * line.quantity,
-                      })}
-                    </del>
-                  )}
+                {line.availability === "out_of_stock" && (
+                  <p className="mt-1 text-sm text-destructive">Stock out</p>
+                )}
+                {line.availability === "unavailable" && (
+                  <p className="mt-1 text-sm text-destructive">
+                    No longer available
+                  </p>
+                )}
+                <div className="mt-2 flex items-center gap-4">
+                  <QuantityStepper
+                    canDecrease={
+                      line.availability === "available" && line.quantity > 1
+                    }
+                    canIncrease={
+                      line.availability === "available" &&
+                      line.quantity < MAX_CART_QUANTITY_PER_VARIANT
+                    }
+                    disabled={isCartMutating || isSubmitting}
+                    label={itemLabel}
+                    onChange={(quantity) =>
+                      void setCartLine(line.variantId, quantity)
+                    }
+                    quantity={line.quantity}
+                  />
+                  <RemoveButton
+                    disabled={isCartMutating || isSubmitting}
+                    label={`Remove ${itemLabel}`}
+                    onClick={() => void removeCartLine(line.variantId)}
+                  />
+                </div>
               </div>
             </li>
           );
@@ -722,89 +737,52 @@ function CheckoutOrderSummary({
           const selections = quotedCombo?.selections ?? combo.selections;
           const unitPriceBdt = quotedCombo?.unitPriceBdt ?? combo.unitPriceBdt;
           return (
-            <li
-              className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-2 py-4"
-              key={combo.lineId}
-            >
-              <Button
-                aria-label={`Remove ${combo.name} combo`}
-                className="text-muted-foreground hover:text-destructive"
-                disabled={isCartMutating || isSubmitting}
-                onClick={() => void removeCartCombo(combo.lineId)}
-                size="icon-sm"
-                type="button"
-                variant="ghost"
-              >
-                <Trash2 aria-hidden="true" />
-              </Button>
-              <div className="min-w-0">
+            <li className="py-4" key={combo.lineId}>
+              <div className="flex items-start justify-between gap-3">
                 <p className="font-medium">{combo.name}</p>
-                <p className="mt-1 text-sm font-medium">
-                  Sold as a complete set.
+                <p className="shrink-0 font-medium whitespace-nowrap tabular-nums">
+                  {formatBdtPrice({ amountBdt: unitPriceBdt * combo.quantity })}
                 </p>
-                <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
-                  {selections.map((selection) => (
-                    <li key={selection.selectionIndex ?? selection.componentId}>
-                      {selection.productName} · {selection.color} ·{" "}
-                      {selection.sizeLabel}
-                    </li>
-                  ))}
-                </ul>
-                {combo.availability !== "available" && (
-                  <p className="mt-1 text-sm text-destructive">
-                    This combo is unavailable. Remove it before checkout.
-                  </p>
-                )}
               </div>
-              <div
-                aria-label={`Quantity for ${combo.name} combo`}
-                className="inline-flex h-8 items-center justify-self-end rounded-lg border border-input px-0.5"
-                role="group"
-              >
-                <Button
-                  aria-label={`Decrease quantity for ${combo.name} combo`}
-                  disabled={
-                    isCartMutating ||
-                    isSubmitting ||
-                    combo.availability !== "available" ||
-                    combo.quantity <= 1
+              <ul className="mt-1 space-y-0.5 text-sm text-muted-foreground">
+                {selections.map((selection) => (
+                  <li key={selection.selectionIndex ?? selection.componentId}>
+                    {selection.productName} ·{" "}
+                    {describeVariant(
+                      selection.productName,
+                      selection.color,
+                      selection.sizeLabel,
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {combo.availability !== "available" && (
+                <p className="mt-1 text-sm text-destructive">
+                  This combo is unavailable. Remove it before checkout.
+                </p>
+              )}
+              <div className="mt-2 flex items-center gap-4">
+                <QuantityStepper
+                  canDecrease={
+                    combo.availability === "available" && combo.quantity > 1
                   }
-                  onClick={() =>
-                    void setCartComboQuantity(combo.lineId, combo.quantity - 1)
+                  canIncrease={
+                    combo.availability === "available" &&
+                    combo.quantity < MAX_CART_QUANTITY_PER_VARIANT
                   }
-                  size="icon-xs"
-                  type="button"
-                  variant="ghost"
-                >
-                  <Minus aria-hidden="true" />
-                </Button>
-                <span
-                  aria-live="polite"
-                  className="min-w-7 text-center text-sm tabular-nums"
-                >
-                  {combo.quantity}
-                </span>
-                <Button
-                  aria-label={`Increase quantity for ${combo.name} combo`}
-                  disabled={
-                    isCartMutating ||
-                    isSubmitting ||
-                    combo.availability !== "available" ||
-                    combo.quantity >= MAX_CART_QUANTITY_PER_VARIANT
+                  disabled={isCartMutating || isSubmitting}
+                  label={`${combo.name} combo`}
+                  onChange={(quantity) =>
+                    void setCartComboQuantity(combo.lineId, quantity)
                   }
-                  onClick={() =>
-                    void setCartComboQuantity(combo.lineId, combo.quantity + 1)
-                  }
-                  size="icon-xs"
-                  type="button"
-                  variant="ghost"
-                >
-                  <Plus aria-hidden="true" />
-                </Button>
+                  quantity={combo.quantity}
+                />
+                <RemoveButton
+                  disabled={isCartMutating || isSubmitting}
+                  label={`Remove ${combo.name} combo`}
+                  onClick={() => void removeCartCombo(combo.lineId)}
+                />
               </div>
-              <p className="whitespace-nowrap text-right font-medium">
-                {formatBdtPrice({ amountBdt: unitPriceBdt * combo.quantity })}
-              </p>
             </li>
           );
         })}
@@ -812,31 +790,25 @@ function CheckoutOrderSummary({
       <dl className="grid gap-3 border-t border-border pt-4 text-sm">
         <div className="flex justify-between gap-4">
           <dt className="text-muted-foreground">Subtotal</dt>
-          <dd>
-            {quote ? (
-              formatBdtPrice({ amountBdt: quote.merchandiseGrossBdt })
-            ) : (
-              <span className="text-muted-foreground">
-                {quotePending ? "Calculating…" : "Select location"}
-              </span>
-            )}
+          <dd className="tabular-nums">
+            {formatBdtPrice({ amountBdt: subtotalBdt })}
           </dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-muted-foreground">Delivery</dt>
-          <dd>
+          <dd className="tabular-nums">
             {quote ? (
               formatBdtPrice({ amountBdt: quote.delivery.grossAmountBdt })
             ) : (
               <span className="text-muted-foreground">
-                {quotePending ? "Calculating…" : "Select location"}
+                {quotePending ? "Calculating…" : "Choose your district"}
               </span>
             )}
           </dd>
         </div>
         <div className="flex justify-between gap-4 border-t border-border pt-4 text-base font-semibold">
-          <dt>Total due on delivery</dt>
-          <dd aria-live="polite">
+          <dt>Total</dt>
+          <dd aria-live="polite" className="tabular-nums">
             {quote
               ? formatBdtPrice({ amountBdt: quote.totalBdt })
               : quotePending
@@ -854,10 +826,125 @@ function CheckoutOrderSummary({
         size="lg"
         type="submit"
       >
-        {isSubmitting ? "Placing COD order…" : "Place COD order"}
+        {isSubmitting
+          ? "Placing order…"
+          : quote
+            ? `Place order · ${formatBdtPrice({ amountBdt: quote.totalBdt })}`
+            : "Place order"}
       </Button>
+      {!quote && !quotePending && !hasUnavailableLines && (
+        <p className="mt-2 text-center text-sm text-muted-foreground">
+          Choose your district to see the delivery charge.
+        </p>
+      )}
     </aside>
   );
+}
+
+function CheckoutStepHeading({
+  children,
+  id,
+  step,
+}: {
+  children: ReactNode;
+  id: string;
+  step: number;
+}) {
+  return (
+    <h2 className="flex items-center gap-3 text-xl font-semibold" id={id}>
+      <span
+        aria-hidden="true"
+        className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-sm text-primary-foreground"
+      >
+        {step}
+      </span>
+      {children}
+    </h2>
+  );
+}
+
+function QuantityStepper({
+  canDecrease,
+  canIncrease,
+  disabled,
+  label,
+  onChange,
+  quantity,
+}: {
+  canDecrease: boolean;
+  canIncrease: boolean;
+  disabled: boolean;
+  label: string;
+  onChange: (quantity: number) => void;
+  quantity: number;
+}) {
+  return (
+    <div
+      aria-label={`Quantity for ${label}`}
+      className="inline-flex h-8 items-center rounded-lg border border-input px-0.5"
+      role="group"
+    >
+      <Button
+        aria-label={`Decrease quantity for ${label}`}
+        disabled={disabled || !canDecrease}
+        onClick={() => onChange(quantity - 1)}
+        size="icon-xs"
+        type="button"
+        variant="ghost"
+      >
+        <Minus aria-hidden="true" />
+      </Button>
+      <span
+        aria-live="polite"
+        className="min-w-7 text-center text-sm tabular-nums"
+      >
+        {quantity}
+      </span>
+      <Button
+        aria-label={`Increase quantity for ${label}`}
+        disabled={disabled || !canIncrease}
+        onClick={() => onChange(quantity + 1)}
+        size="icon-xs"
+        type="button"
+        variant="ghost"
+      >
+        <Plus aria-hidden="true" />
+      </Button>
+    </div>
+  );
+}
+
+function RemoveButton({
+  disabled,
+  label,
+  onClick,
+}: {
+  disabled: boolean;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      aria-label={label}
+      className="text-sm text-muted-foreground underline-offset-4 hover:text-destructive hover:underline disabled:pointer-events-none disabled:opacity-50"
+      disabled={disabled}
+      onClick={onClick}
+      type="button"
+    >
+      Remove
+    </button>
+  );
+}
+
+/**
+ * The color and size shown after a product name ("Ash · XXL"), leaving out
+ * the color when the name already ends with it ("Full-Zip Jacket - Ash").
+ */
+function describeVariant(name: string, color: string, sizeLabel: string) {
+  const escaped = color.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const nameHasColor =
+    escaped.length > 0 && new RegExp(`\\b${escaped}$`, "i").test(name.trim());
+  return [nameHasColor ? null : color, sizeLabel].filter(Boolean).join(" · ");
 }
 
 function trackCreatedOrderPurchase(
