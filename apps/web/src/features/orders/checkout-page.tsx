@@ -447,23 +447,9 @@ function SinglePageCheckout({
                     {checkoutError}
                   </p>
                 )}
-                <div>
-                  <CheckoutStepHeading id="checkout-contact-heading" step={1}>
-                    Contact
-                  </CheckoutStepHeading>
-                  {/* Shown where details are entered, since they are saved as typed. */}
-                  <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                    We save the details you enter here so our team can call you
-                    to help complete your order, even if you don&apos;t place
-                    it. Unfinished checkout details are deleted after 7 days.{" "}
-                    <Link
-                      className="underline underline-offset-4 hover:text-foreground"
-                      href="/privacy-policy"
-                    >
-                      Privacy Policy
-                    </Link>
-                  </p>
-                </div>
+                <CheckoutStepHeading id="checkout-contact-heading" step={1}>
+                  Contact
+                </CheckoutStepHeading>
                 <Field>
                   <FieldLabel htmlFor="checkout-recipient-name">
                     Full name
@@ -837,6 +823,17 @@ function CheckoutOrderSummary({
           Choose your district to see the delivery charge.
         </p>
       )}
+      <p className="mt-4 text-xs leading-5 text-muted-foreground">
+        We save the details you enter here so our team can call you to help
+        complete your order, even if you don&apos;t place it. Unfinished
+        checkout details are deleted after 7 days.{" "}
+        <Link
+          className="underline underline-offset-4 hover:text-foreground"
+          href="/privacy-policy"
+        >
+          Privacy Policy
+        </Link>
+      </p>
     </aside>
   );
 }
