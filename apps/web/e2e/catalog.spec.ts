@@ -891,10 +891,20 @@ test("combo items are chosen one card at a time and the cart receives the chosen
 
   const firstItem = page.getByRole("region", { name: "Item 1 of 2" });
   const secondItem = page.getByRole("region", { name: "Item 2 of 2" });
-  // Each color is its own product in the catalog, but every item row shows
-  // one style with that style's colors only, and no product dropdown.
-  await expect(firstItem.getByText("Full Zip Jacket - Navy")).toBeVisible();
-  await expect(secondItem.getByText("Half Zip Jacket - Black")).toBeVisible();
+  // Each color is its own product in the catalog, but every item shows one
+  // style with that style's colors only. Few products switch by tapping.
+  const productButton = (item: typeof firstItem, name: string) =>
+    item.getByRole("button", { name, exact: true });
+  await expect(productButton(firstItem, "Full Zip Jacket")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(productButton(secondItem, "Half Zip Jacket")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(firstItem.getByText("Navy", { exact: true })).toBeVisible();
+  await expect(secondItem.getByText("Black", { exact: true })).toBeVisible();
   await expect(page.getByRole("combobox")).toHaveCount(0);
   const firstItemColors = firstItem.getByRole("group", {
     name: "Color for item 1",
@@ -933,6 +943,15 @@ test("combo items are chosen one card at a time and the cart receives the chosen
   await expect(firstItemSizes.locator('[aria-pressed="true"]')).toHaveText("M");
   await expect(page.getByText(/^Choose a (size|color) for /)).toHaveCount(0);
 
+  // An item can repeat a product: two full-zips in different sizes.
+  await productButton(secondItem, "Full Zip Jacket").click();
+  await expect(secondItemSizes.locator('[aria-pressed="true"]')).toHaveText(
+    "L",
+  );
+  await expect(
+    secondItemColors.getByRole("button", { name: "Red" }),
+  ).toHaveAttribute("aria-pressed", "true");
+
   const addRequest = page.waitForRequest(
     (request) =>
       request.method() === "POST" &&
@@ -949,8 +968,8 @@ test("combo items are chosen one card at a time and the cart receives the chosen
         variantId: "00000000-0000-4000-8000-000000000311",
       },
       {
-        componentId: "00000000-0000-4000-8000-000000000302",
-        variantId: "00000000-0000-4000-8000-000000000322",
+        componentId: "00000000-0000-4000-8000-000000000305",
+        variantId: "00000000-0000-4000-8000-000000000312",
       },
     ],
   });

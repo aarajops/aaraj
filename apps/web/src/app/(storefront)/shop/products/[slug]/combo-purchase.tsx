@@ -126,8 +126,6 @@ export function ComboPurchase({
     );
   const slotMode = combo.selectionMode === "mix_sizes_and_colors";
   const styles = useMemo(() => getComboStyles(combo), [combo]);
-  // With one style per item (a jacket and a sweatshirt), each item keeps its style.
-  const stylesLocked = styles.length === combo.itemCount;
   const slotItems = slotMode
     ? slots.map((slot) => {
         const style = styles.find(({ key }) => key === slot.styleKey);
@@ -465,7 +463,38 @@ export function ComboPurchase({
                 key={slotIndex}
               >
                 <div>
-                  {!stylesLocked && styles.length > 1 ? (
+                  {styles.length > 1 && styles.length <= 3 ? (
+                    // A few products: tap to switch, so any item can repeat a
+                    // product (two jackets, or one jacket in two sizes).
+                    <fieldset data-slot-step="product">
+                      <legend className="sr-only">
+                        Product for item {itemNumber}
+                      </legend>
+                      <div className="flex flex-wrap gap-2">
+                        {styles.map((option) => {
+                          const pressed = option.key === style.key;
+                          return (
+                            <Button
+                              aria-pressed={pressed}
+                              className="h-auto min-h-8 py-1.5 whitespace-normal"
+                              disabled={
+                                !pressed && availableColors(option).length === 0
+                              }
+                              key={option.key}
+                              onClick={() =>
+                                chooseSlotStyle(slotIndex, option.key)
+                              }
+                              size="sm"
+                              type="button"
+                              variant={pressed ? "default" : "outline"}
+                            >
+                              {option.name}
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    </fieldset>
+                  ) : styles.length > 3 ? (
                     <div className="min-w-0 flex-1" data-slot-step="product">
                       <Select
                         items={styles.map(({ key, name }) => ({
@@ -513,12 +542,12 @@ export function ComboPurchase({
                     <span className="sr-only">Item {itemNumber} ready</span>
                   )}
                 </div>
-                {colors.length > 1 && (
+                {colors.length > 1 ? (
                   <fieldset data-slot-step="color">
                     <legend className="sr-only">
                       Color for item {itemNumber}
                     </legend>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {colors.map((color, colorIndex) => {
                         const selected = sameOption(slot.color, color);
                         const available =
@@ -566,8 +595,20 @@ export function ComboPurchase({
                           </Button>
                         );
                       })}
+                      {styles.length > 1 && slot.color && (
+                        <span className="ml-1 text-sm text-muted-foreground">
+                          {slot.color}
+                        </span>
+                      )}
                     </div>
                   </fieldset>
+                ) : (
+                  styles.length > 1 &&
+                  slot.color && (
+                    <p className="text-sm text-muted-foreground">
+                      {slot.color}
+                    </p>
+                  )
                 )}
                 <fieldset data-slot-step="size">
                   <legend className="sr-only">
