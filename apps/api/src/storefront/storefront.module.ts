@@ -12,6 +12,7 @@ import {
 import { StorefrontController } from "./storefront.controller.js";
 import { StorefrontBannersController } from "./storefront-banners.controller.js";
 import { StorefrontBannersService } from "./storefront-banners.service.js";
+import { StorefrontFeedsController } from "./storefront-feeds.controller.js";
 import { StorefrontPolicy } from "./storefront.policy.js";
 import { StorefrontSettingsService } from "./storefront.service.js";
 
@@ -23,7 +24,11 @@ import { StorefrontSettingsService } from "./storefront.service.js";
     PlatformAuthorizationModule,
     StorageModule,
   ],
-  controllers: [StorefrontController, StorefrontBannersController],
+  controllers: [
+    StorefrontController,
+    StorefrontBannersController,
+    StorefrontFeedsController,
+  ],
   providers: [
     StorefrontSettingsService,
     StorefrontBrandAssetService,

@@ -55,6 +55,11 @@ import { CatalogMediaPublicController } from "./media/catalog-media-public.contr
       useExisting: CatalogService,
     },
   ],
-  exports: [CATALOG_INVENTORY_PORT, CATALOG_CART_PORT, CategoryService],
+  exports: [
+    CATALOG_INVENTORY_PORT,
+    CATALOG_CART_PORT,
+    CatalogService,
+    CategoryService,
+  ],
 })
 export class CatalogModule {}
