@@ -32,6 +32,7 @@ import { sendEcommerceEvent } from "@/features/analytics/gtm-ecommerce";
 import { formatBdtPrice } from "@/lib/currency";
 import { whatsappLink } from "@/lib/whatsapp";
 import { SizeGuideTable } from "./size-guide-table";
+import { OutOfStockStatus } from "@/features/catalog/out-of-stock-status";
 
 type ComboComponent = CatalogCombo["components"][number];
 
@@ -420,8 +421,8 @@ export function ComboPurchase({
         </p>
       )}
       {!inStock && (
-        <p className="text-sm text-destructive" role="status">
-          This combo is currently out of stock.
+        <p>
+          <OutOfStockStatus />
         </p>
       )}
 
