@@ -20,7 +20,9 @@ for (const { path, heading } of legalPages) {
 
     const footer = page.getByRole("contentinfo");
     await expect(
-      footer.getByText(/using Microsoft Clarity to see how you use it/),
+      footer.getByText(
+        /We use Microsoft Clarity to see how you use our website/,
+      ),
     ).toBeVisible();
     await expect(
       footer.getByRole("link", { name: "Privacy Policy", exact: true }),
@@ -35,7 +37,4 @@ test("privacy policy discloses Clarity and links Microsoft's privacy statement",
   await expect(
     page.getByRole("link", { name: "Microsoft Privacy Statement" }),
   ).toHaveAttribute("href", "https://privacy.microsoft.com/privacystatement");
-  await expect(
-    page.getByText(/deleted automatically 7 days after your last checkout/),
-  ).toBeVisible();
 });

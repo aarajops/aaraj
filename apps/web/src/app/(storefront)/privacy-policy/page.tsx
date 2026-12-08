@@ -44,14 +44,6 @@ export default async function PrivacyPolicyPage() {
             items and amounts in your order.
           </li>
           <li>
-            <strong>Unfinished checkouts.</strong> Once you enter a valid mobile
-            number on the checkout page, we save the name, mobile number,
-            delivery details and cart you have entered so far, even if you
-            don&apos;t place the order. Our team may call you to help you
-            complete it. These details are stored encrypted and are deleted
-            automatically 7 days after your last checkout activity.
-          </li>
-          <li>
             <strong>Accounts.</strong> If you create an account, we collect your
             name, email address and password. We don&apos;t store your password
             in readable form.

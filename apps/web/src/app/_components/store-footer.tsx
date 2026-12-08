@@ -108,25 +108,27 @@ export async function StoreFooter() {
           </section>
         )}
       </div>
-      <div className="grid gap-2 border-t border-border px-5 py-4 text-center text-sm text-muted-foreground">
-        {/* Site disclosure recommended by Microsoft:
-            https://learn.microsoft.com/en-us/clarity/setup-and-installation/privacy-disclosure */}
-        <p className="mx-auto max-w-3xl text-xs leading-5">
-          We improve our website by using Microsoft Clarity to see how you use
-          it. By using our site, you agree that we and Microsoft can collect and
-          use this data. Our{" "}
-          <StorefrontLink
-            className="underline underline-offset-4 hover:text-foreground"
-            href="/privacy-policy"
-          >
-            Privacy Policy
-          </StorefrontLink>{" "}
-          has more details.
-        </p>
-        <p>
-          Copyright © {new Date().getFullYear()} {settings.siteName}. All rights
-          reserved.
-        </p>
+      <div className="border-t border-border">
+        <div className="container mx-auto flex w-full flex-col gap-3 px-5 py-6 text-xs leading-5 text-muted-foreground lg:flex-row lg:items-center lg:justify-between lg:gap-12 lg:px-0">
+          <p className="shrink-0">
+            © {new Date().getFullYear()} {settings.siteName}. All rights
+            reserved.
+          </p>
+          {/* Site disclosure recommended by Microsoft:
+              https://learn.microsoft.com/en-us/clarity/setup-and-installation/privacy-disclosure */}
+          <p className="max-w-2xl lg:text-right">
+            We use Microsoft Clarity to see how you use our website, so we can
+            improve it. By using this site, you agree that we and Microsoft can
+            collect and use this data. See our{" "}
+            <StorefrontLink
+              className="text-foreground underline-offset-4 hover:underline"
+              href="/privacy-policy"
+            >
+              Privacy Policy
+            </StorefrontLink>
+            .
+          </p>
+        </div>
       </div>
     </footer>
   );
