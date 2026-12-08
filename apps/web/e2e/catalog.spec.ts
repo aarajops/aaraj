@@ -1076,3 +1076,75 @@ function variantField(page: Page, index: number, label: string) {
     .getByRole("row", { name: `Variant ${index}` })
     .getByLabel(label, { exact: true });
 }
+
+test("combo create form explains missing combo items instead of a raw count error", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await context.addCookies([
+    {
+      name: "aaraj-e2e-role",
+      value: "staff",
+      url: baseURL!,
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  await page.route(
+    "**/api/v1/catalog/combos/manage/candidates**",
+    async (route) => {
+      await route.fulfill({
+        json: [
+          {
+            id: "6f1d7c39-2f0b-4b0e-9a57-1f9f1f0d7a11",
+            name: "Half-Zip Sweatshirt (Pullover) - Navy",
+            variants: [
+              {
+                id: "0b7f3c2e-5d1a-4f6b-8a9e-2c4d6e8f0a12",
+                color: "Navy",
+                sizeLabel: "M",
+                price: { amountBdt: 990 },
+              },
+            ],
+          },
+        ],
+      });
+    },
+  );
+  await page.goto("/admin/catalog/create");
+  await chooseSelectOption(page, "Product type", "Combo");
+  await page
+    .getByLabel("Name", { exact: true })
+    .fill("Sweatshirt & Jacket Combo - Navy");
+  await chooseSelectOption(page, "Audience", "Unisex");
+  await page.getByLabel("Combo price (BDT)").fill("1680");
+  await page.getByLabel("Regular price (BDT, optional)").fill("2300");
+  await page.getByRole("button", { name: "Create combo draft" }).click();
+
+  await expect(
+    page.getByText("Choose at least two items for this fixed combo."),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Some fields need attention. Check the messages above."),
+  ).toBeVisible();
+  await expect(page.getByText(/Too small/)).toHaveCount(0);
+  await expect(page.getByLabel("Items in combo")).not.toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+
+  // One item is still not enough for a fixed combo, and the message stays.
+  await page.getByLabel("Search products to add").fill("Half-Zip");
+  await page
+    .getByRole("button", {
+      name: "Add Half-Zip Sweatshirt (Pullover) - Navy to combo",
+    })
+    .click();
+  await page.getByRole("button", { name: "Create combo draft" }).click();
+  await expect(
+    page.getByText("Choose at least two items for this fixed combo."),
+  ).toBeVisible();
+  await expect(page.getByText(/Too small/)).toHaveCount(0);
+  await expect(page).toHaveURL(/\/admin\/catalog\/create$/);
+});

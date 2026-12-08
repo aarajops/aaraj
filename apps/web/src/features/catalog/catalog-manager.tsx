@@ -137,7 +137,7 @@ export function CatalogManager({
     setError,
     setValue,
     reset,
-    formState: { errors, isSubmitting, dirtyFields },
+    formState: { errors, isSubmitting, dirtyFields, submitCount },
   } = useForm<ProductForm, unknown, ProductSubmission>({
     resolver: zodResolver(productFormSchema),
     defaultValues: initialProduct
@@ -198,6 +198,13 @@ export function CatalogManager({
     dirtyFields.comboComponents,
   );
   const slugError = errors.slug?.message;
+  // List-level errors sit on `.root` when the list has rows, but on the list
+  // itself when it is empty, which is exactly when "add an item" errors fire.
+  const comboComponentsError =
+    errors.comboComponents?.root?.message ?? errors.comboComponents?.message;
+  const variantsError =
+    errors.variants?.root?.message ?? errors.variants?.message;
+  const hasFieldErrors = Object.keys(errors).length > 0;
   const [formErrorMessage, setFormErrorMessage] = useState<string | null>(null);
   const comboItemCountIsLocked = Boolean(initialProduct?.combo);
   const fixedComboCountMismatch = Boolean(
@@ -1289,10 +1296,8 @@ export function CatalogManager({
                           </div>
                         );
                       })}
-                      {errors.comboComponents?.root?.message && (
-                        <FieldError>
-                          {errors.comboComponents.root.message}
-                        </FieldError>
+                      {comboComponentsError && (
+                        <FieldError>{comboComponentsError}</FieldError>
                       )}
                       {comboCandidateSearch.trim() &&
                         matchingComboCandidates.length === 0 &&
@@ -1479,9 +1484,7 @@ export function CatalogManager({
                     <section
                       aria-labelledby="product-variants-heading"
                       aria-describedby={
-                        errors.variants?.root
-                          ? "product-variants-error"
-                          : undefined
+                        variantsError ? "product-variants-error" : undefined
                       }
                       className="space-y-3 rounded-xl border border-border p-4"
                     >
@@ -1740,9 +1743,9 @@ export function CatalogManager({
                           BDT amounts.
                         </FieldDescription>
                       )}
-                      {errors.variants?.root?.message && (
+                      {variantsError && (
                         <FieldError id="product-variants-error">
-                          {errors.variants.root.message}
+                          {variantsError}
                         </FieldError>
                       )}
                     </section>
@@ -1876,6 +1879,11 @@ export function CatalogManager({
                   </FieldDescription>
                 )}
 
+                {submitCount > 0 && hasFieldErrors && !isSubmitting && (
+                  <p className="text-sm text-destructive" role="alert">
+                    Some fields need attention. Check the messages above.
+                  </p>
+                )}
                 {formErrorMessage && (
                   <p
                     className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
