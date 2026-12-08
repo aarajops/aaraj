@@ -1031,9 +1031,10 @@ test("Combo management to partial COD fulfillment works through the real browser
     await expect(comboItem(1).getByRole("combobox")).toHaveText(fullZip.name);
     await expect(comboItem(2).getByRole("combobox")).toHaveText(halfZip.name);
     await expect(comboItem(3).getByRole("combobox")).toHaveText(hoodie.name);
+    // No "Choose a size" hint; Add to cart points to the missing size instead.
     await expect(
-      customerPage.getByText("Choose a size for item 1.").first(),
-    ).toBeVisible();
+      customerPage.getByText(/^Choose a (size|color) for /),
+    ).toHaveCount(0);
     await expect(
       comboColors(1).getByRole("button", { name: "Black" }),
     ).toHaveAttribute("aria-pressed", "true");

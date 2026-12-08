@@ -163,25 +163,6 @@ export function ComboPurchase({
     firstIncompleteSlot === -1
       ? null
       : getSlotStep(slotItems[firstIncompleteSlot]!);
-  // Hints name the product when each item has its own, e.g. "Full-Zip Jacket".
-  const incompleteLabel =
-    firstIncompleteSlot === -1
-      ? ""
-      : stylesLocked
-        ? (slotItems[firstIncompleteSlot]?.style?.name ??
-          `item ${firstIncompleteSlot + 1}`)
-        : `item ${firstIncompleteSlot + 1}`;
-  const nextStepHint =
-    nextSlotStep === null
-      ? null
-      : nextSlotStep === "product"
-        ? stylesLocked
-          ? `${incompleteLabel} is out of stock.`
-          : `Choose another product for ${incompleteLabel}.`
-        : // Color and size are both set, but another item took the last unit.
-          nextSlotStep === "color" && slots[firstIncompleteSlot]?.color
-          ? `Not enough stock for ${incompleteLabel} in this color and size.`
-          : `Choose a ${nextSlotStep} for ${incompleteLabel}.`;
   const selectedItems =
     combo.selectionMode === "fixed_combo"
       ? combo.components.flatMap((component) => {
@@ -398,23 +379,18 @@ export function ComboPurchase({
           aria-live="polite"
           className="flex flex-wrap items-baseline gap-x-3 gap-y-1"
         >
+          {savingsBdt > 0 && (
+            <p className="text-sm text-muted-foreground">
+              <del>
+                {formatBdtPrice({
+                  amountBdt: combo.price.amountBdt + savingsBdt,
+                })}
+              </del>
+            </p>
+          )}
           <p className="text-xl font-semibold tracking-tight text-primary">
             {formatBdtPrice({ amountBdt: combo.price.amountBdt })}
           </p>
-          {savingsBdt > 0 && (
-            <>
-              <p className="text-sm text-muted-foreground">
-                <del>
-                  {formatBdtPrice({
-                    amountBdt: combo.price.amountBdt + savingsBdt,
-                  })}
-                </del>
-              </p>
-              <p className="text-xs font-medium text-primary">
-                Save {formatBdtPrice({ amountBdt: savingsBdt })}
-              </p>
-            </>
-          )}
         </div>
       </div>
 
@@ -484,136 +460,122 @@ export function ComboPurchase({
             return (
               <section
                 aria-label={`Item ${itemNumber} of ${combo.itemCount}`}
-                className="flex items-center gap-3"
+                className="space-y-3 rounded-lg border border-border p-3 sm:p-4"
                 data-slot-index={slotIndex}
                 key={slotIndex}
               >
-                <div className="flex min-w-0 flex-1 items-center gap-3 rounded-lg bg-muted/50 p-3">
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <div>
-                      {!stylesLocked && styles.length > 1 ? (
-                        <div
-                          className="min-w-0 flex-1"
-                          data-slot-step="product"
+                <div>
+                  {!stylesLocked && styles.length > 1 ? (
+                    <div className="min-w-0 flex-1" data-slot-step="product">
+                      <Select
+                        items={styles.map(({ key, name }) => ({
+                          label: name,
+                          value: key,
+                        }))}
+                        onValueChange={(value) => {
+                          if (typeof value === "string")
+                            chooseSlotStyle(slotIndex, value);
+                        }}
+                        value={style.key}
+                      >
+                        <SelectTrigger
+                          aria-label={`Product for item ${itemNumber}`}
+                          className="h-auto min-h-10 py-2 text-left font-medium"
                         >
-                          <Select
-                            items={styles.map(({ key, name }) => ({
-                              label: name,
-                              value: key,
-                            }))}
-                            onValueChange={(value) => {
-                              if (typeof value === "string")
-                                chooseSlotStyle(slotIndex, value);
-                            }}
-                            value={style.key}
-                          >
-                            <SelectTrigger
-                              aria-label={`Product for item ${itemNumber}`}
-                              className="h-auto min-h-10 py-2 text-left font-medium"
+                          <SelectValue className="line-clamp-2 whitespace-normal" />
+                        </SelectTrigger>
+                        <SelectContent
+                          alignItemWithTrigger={false}
+                          className="w-[var(--anchor-width)]"
+                        >
+                          {styles.map((option) => (
+                            <SelectItem
+                              className="[&>*]:whitespace-normal"
+                              disabled={availableColors(option).length === 0}
+                              key={option.key}
+                              value={option.key}
                             >
-                              <SelectValue className="line-clamp-2 whitespace-normal" />
-                            </SelectTrigger>
-                            <SelectContent
-                              alignItemWithTrigger={false}
-                              className="w-[var(--anchor-width)]"
-                            >
-                              {styles.map((option) => (
-                                <SelectItem
-                                  className="[&>*]:whitespace-normal"
-                                  disabled={
-                                    availableColors(option).length === 0
-                                  }
-                                  key={option.key}
-                                  value={option.key}
-                                >
-                                  {option.name}
-                                  {availableColors(option).length === 0 &&
-                                    " (Stock out)"}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      ) : (
-                        <p className="line-clamp-2 text-sm font-medium">
-                          {style.name}
-                          {slot.color && (
-                            <span className="font-normal text-muted-foreground">
-                              {` · ${slot.color}`}
-                            </span>
-                          )}
-                        </p>
-                      )}
-                      {isSlotReady(slotIndex) && (
-                        <span className="sr-only">Item {itemNumber} ready</span>
-                      )}
+                              {option.name}
+                              {availableColors(option).length === 0 &&
+                                " (Stock out)"}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
-                    {colors.length > 1 && (
-                      <fieldset data-slot-step="color">
-                        <legend className="sr-only">
-                          Color for item {itemNumber}
-                        </legend>
-                        <div className="flex flex-wrap gap-2">
-                          {colors.map((color, colorIndex) => {
-                            const selected = sameOption(slot.color, color);
-                            const available =
-                              !slot.size ||
-                              colorsInSize(style, slot.size).some((option) =>
-                                sameOption(option, color),
-                              );
-                            const swatch = swatches?.[colorIndex];
-                            return swatch ? (
-                              <button
-                                aria-label={color}
-                                aria-pressed={selected}
-                                className={`relative size-8 overflow-hidden rounded-md border bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 ${selected ? "border-transparent ring-2 ring-primary ring-offset-2 ring-offset-background" : "border-border"}`}
-                                disabled={!available && !selected}
-                                key={color}
-                                onClick={() =>
-                                  chooseSlotColor(slotIndex, color)
-                                }
-                                title={color}
-                                type="button"
-                              >
-                                <Image
-                                  alt=""
-                                  className="object-contain"
-                                  fill
-                                  sizes="32px"
-                                  src={swatch.card.src}
-                                />
-                              </button>
-                            ) : (
-                              <Button
-                                aria-pressed={selected}
-                                className={
-                                  available || selected
-                                    ? undefined
-                                    : "relative border-border/50 text-muted-foreground/50 disabled:opacity-100"
-                                }
-                                disabled={!available && !selected}
-                                key={color}
-                                onClick={() =>
-                                  chooseSlotColor(slotIndex, color)
-                                }
-                                size="sm"
-                                type="button"
-                                variant={selected ? "default" : "outline"}
-                              >
-                                {color}
-                                {!available && !selected && <StrikeThrough />}
-                              </Button>
-                            );
-                          })}
-                        </div>
-                      </fieldset>
-                    )}
-                  </div>
+                  ) : (
+                    <p className="text-sm font-medium">
+                      {style.name}
+                      {slot.color && ` - ${slot.color}`}
+                    </p>
+                  )}
+                  {isSlotReady(slotIndex) && (
+                    <span className="sr-only">Item {itemNumber} ready</span>
+                  )}
                 </div>
-                <fieldset className="w-26 shrink-0" data-slot-step="size">
+                {colors.length > 1 && (
+                  <fieldset data-slot-step="color">
+                    <legend className="sr-only">
+                      Color for item {itemNumber}
+                    </legend>
+                    <div className="flex flex-wrap gap-2">
+                      {colors.map((color, colorIndex) => {
+                        const selected = sameOption(slot.color, color);
+                        const available =
+                          !slot.size ||
+                          colorsInSize(style, slot.size).some((option) =>
+                            sameOption(option, color),
+                          );
+                        const swatch = swatches?.[colorIndex];
+                        return swatch ? (
+                          <button
+                            aria-label={color}
+                            aria-pressed={selected}
+                            className={`relative size-11 overflow-hidden rounded-md border bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 ${selected ? "border-transparent ring-2 ring-primary ring-offset-2 ring-offset-background" : "border-border"}`}
+                            disabled={!available && !selected}
+                            key={color}
+                            onClick={() => chooseSlotColor(slotIndex, color)}
+                            title={color}
+                            type="button"
+                          >
+                            <Image
+                              alt=""
+                              className="object-contain"
+                              fill
+                              sizes="44px"
+                              src={swatch.card.src}
+                            />
+                          </button>
+                        ) : (
+                          <Button
+                            aria-pressed={selected}
+                            className={
+                              available || selected
+                                ? undefined
+                                : "relative border-border/50 text-muted-foreground/50 disabled:opacity-100"
+                            }
+                            disabled={!available && !selected}
+                            key={color}
+                            onClick={() => chooseSlotColor(slotIndex, color)}
+                            size="sm"
+                            type="button"
+                            variant={selected ? "default" : "outline"}
+                          >
+                            {color}
+                            {!available && !selected && <StrikeThrough />}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+                )}
+                <fieldset data-slot-step="size">
                   <legend className="sr-only">
                     Size for item {itemNumber}
                   </legend>
+                  <p aria-hidden="true" className="mb-2 text-sm font-medium">
+                    Size:
+                  </p>
                   <SizeButtons
                     // Any color in this size counts; choosing it moves the
                     // color if needed, so size and color never block each other.
@@ -831,17 +793,11 @@ export function ComboPurchase({
           <ArrowRight aria-hidden="true" /> Buy now
         </Button>
       </div>
-      {!complete && (
-        <p
-          aria-live="polite"
-          // Phones already show this hint in the sticky purchase bar.
-          className={`text-sm text-muted-foreground ${slotMode ? "hidden sm:block" : ""}`}
-        >
+      {!complete && !slotMode && (
+        <p aria-live="polite" className="text-sm text-muted-foreground">
           {combo.selectionMode === "fixed_combo"
             ? "Choose an available shared size to continue."
-            : slotMode
-              ? nextStepHint
-              : `Choose exactly ${combo.itemCount} available items to continue.`}
+            : `Choose exactly ${combo.itemCount} available items to continue.`}
         </p>
       )}
       {whatsappHref && (
@@ -911,11 +867,6 @@ export function ComboPurchase({
             compareAtPrice={displayedCompareAtPrice}
             size="prominent"
           />
-          {slotMode && nextStepHint && (
-            <p className="truncate text-xs text-muted-foreground">
-              {nextStepHint}
-            </p>
-          )}
         </div>
         <Button
           className="w-auto shrink-0"
@@ -1053,7 +1004,7 @@ function SizeButtons({
   onSelect: (size: string) => void;
 }) {
   return (
-    <div className="grid grid-cols-2 gap-2">
+    <div className="flex flex-wrap gap-2">
       {sizes.map((size) => {
         const pressed = sameOption(selected, size);
         const available = isAvailable(size);
@@ -1062,8 +1013,8 @@ function SizeButtons({
             aria-pressed={pressed}
             className={
               available || pressed
-                ? "w-full px-0"
-                : "relative w-full border-border/50 px-0 text-muted-foreground/50 disabled:opacity-100"
+                ? "min-w-14"
+                : "relative min-w-14 border-border/50 text-muted-foreground/50 disabled:opacity-100"
             }
             disabled={!available && !pressed}
             key={size}
