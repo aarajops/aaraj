@@ -163,25 +163,6 @@ export function ComboPurchase({
     firstIncompleteSlot === -1
       ? null
       : getSlotStep(slotItems[firstIncompleteSlot]!);
-  // Hints name the product when each item has its own, e.g. "Full-Zip Jacket".
-  const incompleteLabel =
-    firstIncompleteSlot === -1
-      ? ""
-      : stylesLocked
-        ? (slotItems[firstIncompleteSlot]?.style?.name ??
-          `item ${firstIncompleteSlot + 1}`)
-        : `item ${firstIncompleteSlot + 1}`;
-  const nextStepHint =
-    nextSlotStep === null
-      ? null
-      : nextSlotStep === "product"
-        ? stylesLocked
-          ? `${incompleteLabel} is out of stock.`
-          : `Choose another product for ${incompleteLabel}.`
-        : // Color and size are both set, but another item took the last unit.
-          nextSlotStep === "color" && slots[firstIncompleteSlot]?.color
-          ? `Not enough stock for ${incompleteLabel} in this color and size.`
-          : `Choose a ${nextSlotStep} for ${incompleteLabel}.`;
   const selectedItems =
     combo.selectionMode === "fixed_combo"
       ? combo.components.flatMap((component) => {
@@ -398,23 +379,18 @@ export function ComboPurchase({
           aria-live="polite"
           className="flex flex-wrap items-baseline gap-x-3 gap-y-1"
         >
+          {savingsBdt > 0 && (
+            <p className="text-sm text-muted-foreground">
+              <del>
+                {formatBdtPrice({
+                  amountBdt: combo.price.amountBdt + savingsBdt,
+                })}
+              </del>
+            </p>
+          )}
           <p className="text-xl font-semibold tracking-tight text-primary">
             {formatBdtPrice({ amountBdt: combo.price.amountBdt })}
           </p>
-          {savingsBdt > 0 && (
-            <>
-              <p className="text-sm text-muted-foreground">
-                <del>
-                  {formatBdtPrice({
-                    amountBdt: combo.price.amountBdt + savingsBdt,
-                  })}
-                </del>
-              </p>
-              <p className="text-xs font-medium text-primary">
-                Save {formatBdtPrice({ amountBdt: savingsBdt })}
-              </p>
-            </>
-          )}
         </div>
       </div>
 
@@ -817,17 +793,11 @@ export function ComboPurchase({
           <ArrowRight aria-hidden="true" /> Buy now
         </Button>
       </div>
-      {!complete && (
-        <p
-          aria-live="polite"
-          // Phones already show this hint in the sticky purchase bar.
-          className={`text-sm text-muted-foreground ${slotMode ? "hidden sm:block" : ""}`}
-        >
+      {!complete && !slotMode && (
+        <p aria-live="polite" className="text-sm text-muted-foreground">
           {combo.selectionMode === "fixed_combo"
             ? "Choose an available shared size to continue."
-            : slotMode
-              ? nextStepHint
-              : `Choose exactly ${combo.itemCount} available items to continue.`}
+            : `Choose exactly ${combo.itemCount} available items to continue.`}
         </p>
       )}
       {whatsappHref && (
@@ -897,11 +867,6 @@ export function ComboPurchase({
             compareAtPrice={displayedCompareAtPrice}
             size="prominent"
           />
-          {slotMode && nextStepHint && (
-            <p className="truncate text-xs text-muted-foreground">
-              {nextStepHint}
-            </p>
-          )}
         </div>
         <Button
           className="w-auto shrink-0"

@@ -918,7 +918,9 @@ test("combo items are chosen one card at a time and the cart receives the chosen
   await expect(secondItemSizes.locator('[aria-pressed="true"]')).toHaveText(
     "M",
   );
-  await expect(page.getByText("Save ৳2,300")).toBeVisible();
+  // The original price comes first, with no "Save" line.
+  await expect(page.getByText(/^Save /)).toHaveCount(0);
+  await expect(page.getByRole("deletion").first()).toHaveText("৳4,300");
 
   // Each item's size can change on its own and moves to a color in that size.
   await secondItemSizes.getByRole("button", { name: "L", exact: true }).click();
