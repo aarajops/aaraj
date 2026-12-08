@@ -295,6 +295,7 @@ export type CatalogComboManage = z.infer<typeof CatalogComboManageSchema>;
 export const CatalogComboCandidateSchema = z.strictObject({
   id: z.uuid(),
   name: z.string().min(1).max(160),
+  thumbnail: CatalogComboThumbnailSchema.nullable().optional(),
   variants: z
     .array(
       z.strictObject({

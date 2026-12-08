@@ -492,6 +492,20 @@ test("Combo management to partial COD fulfillment works through the real browser
   const comboItems = page.getByRole("group", { name: "Combo items" });
   await expect(comboItems).toContainText("No items added yet.");
   await page.getByLabel("Search products to add").fill(fullZip.name);
+  // Search results show the product's published image.
+  const fullZipResultImage = page
+    .getByRole("list", { name: "Matching products" })
+    .getByRole("listitem")
+    .filter({ has: page.getByText(fullZip.name, { exact: true }) })
+    .locator("img");
+  await expect(fullZipResultImage).toHaveCount(1);
+  await expect
+    .poll(() =>
+      fullZipResultImage.evaluate(
+        (image: HTMLImageElement) => image.complete && image.naturalWidth,
+      ),
+    )
+    .toBeGreaterThan(0);
   await page
     .getByRole("button", { name: `Add ${fullZip.name} to combo` })
     .click();
