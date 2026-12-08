@@ -14,7 +14,7 @@ import {
 } from "@/features/analytics/gtm-ecommerce";
 import { formatBdtPrice } from "@/lib/currency";
 import { whatsappLink } from "@/lib/whatsapp";
-import { Badge } from "@/components/ui/badge";
+import { OutOfStockStatus } from "@/features/catalog/out-of-stock-status";
 import { SizeGuideTable } from "./size-guide-table";
 
 type ProductVariant = CatalogProductDetail["variants"][number];
@@ -327,26 +327,34 @@ export function ProductPurchase({
         ) : null}
       </div>
 
-      {selectionPrompt && (
+      {hasAnyStock && selectionPrompt && (
         <p className="text-sm text-muted-foreground">{selectionPrompt}</p>
       )}
       {hasAnyStock && selectedVariant && !selectedVariant.inStock && (
-        <Badge variant="destructive">Stock out</Badge>
+        <p>
+          <OutOfStockStatus />
+        </p>
       )}
-      <AddToCart
-        onVariantRequired={focusVariantOptions}
-        stickyPrice={
-          displayedPrice ? (
-            <ProductPrice
-              compareAtPrice={displayedCompareAtPrice}
-              price={displayedPrice}
-              startingAt={priceVaries}
-              size="prominent"
-            />
-          ) : null
-        }
-        variantId={selectedVariant?.inStock ? selectedVariant.id : null}
-      />
+      {hasAnyStock ? (
+        <AddToCart
+          onVariantRequired={focusVariantOptions}
+          stickyPrice={
+            displayedPrice ? (
+              <ProductPrice
+                compareAtPrice={displayedCompareAtPrice}
+                price={displayedPrice}
+                startingAt={priceVaries}
+                size="prominent"
+              />
+            ) : null
+          }
+          variantId={selectedVariant?.inStock ? selectedVariant.id : null}
+        />
+      ) : (
+        <Button className="w-full" disabled size="lg" type="button">
+          Sold out
+        </Button>
+      )}
       {whatsappHref && (
         <a
           className={buttonVariants({

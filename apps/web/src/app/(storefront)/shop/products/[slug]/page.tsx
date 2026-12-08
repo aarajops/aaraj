@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
+import { OutOfStockStatus } from "@/features/catalog/out-of-stock-status";
 import { getPublishedProduct } from "@/features/catalog/catalog-queries";
 import {
   getStorefrontMetadataDefaults,
@@ -227,7 +228,9 @@ export default async function ProductPage({
                     {product.name}
                   </h1>
                   {!product.inStock && (
-                    <Badge variant="destructive">Stock out</Badge>
+                    <p>
+                      <OutOfStockStatus />
+                    </p>
                   )}
                   {product.fit && (
                     <Badge className="w-fit" variant="secondary">
