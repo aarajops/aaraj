@@ -60,7 +60,6 @@ function CheckoutFormSkeleton() {
       <CheckoutStepSkeleton step={2} title="Delivery">
         <div className="grid gap-4 sm:grid-cols-2">
           <FieldSkeleton />
-          <FieldSkeleton />
         </div>
         <FieldSkeleton tall />
       </CheckoutStepSkeleton>

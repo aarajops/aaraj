@@ -1142,7 +1142,6 @@ test("Combo management to partial COD fulfillment works through the real browser
         response.request().method() === "POST" &&
         response.url().endsWith("/api/v1/quotes"),
     );
-    await chooseSelectOption(customerPage, "Division", "ঢাকা বিভাগ");
     await chooseSelectOption(customerPage, "District", "ঢাকা জেলা");
     const quoteResponse = await quotePromise;
     expect(quoteResponse.status()).toBe(201);

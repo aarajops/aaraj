@@ -101,12 +101,10 @@ export function DeliveryLocationLoadingSkeleton({
       <div
         className={`grid gap-4 sm:grid-cols-2 ${mode === "cart" ? "mt-5" : ""}`}
       >
-        {[0, 1].map((field) => (
-          <div className="grid gap-2" key={field}>
-            <Skeleton className="h-4 w-20" />
-            <Skeleton className="h-10 w-full rounded-lg border border-input bg-muted/50" />
-          </div>
-        ))}
+        <div className="grid gap-2">
+          <Skeleton className="h-4 w-20" />
+          <Skeleton className="h-10 w-full rounded-lg border border-input bg-muted/50" />
+        </div>
         {mode === "cart" && (
           <Skeleton className="h-10 w-36 rounded-lg sm:col-span-2" />
         )}
