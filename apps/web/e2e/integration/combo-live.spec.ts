@@ -1166,7 +1166,7 @@ test("Combo management to partial COD fulfillment works through the real browser
         response.request().method() === "POST" &&
         response.url().endsWith("/api/v1/orders"),
     );
-    await customerPage.getByRole("button", { name: "Place COD order" }).click();
+    await customerPage.getByRole("button", { name: /^Place order/ }).click();
     const orderResponse = await orderResponsePromise;
     expect(orderResponse.status()).toBe(201);
     const createdOrder = await orderResponse.json();

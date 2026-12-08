@@ -1579,7 +1579,7 @@ test("catalog operator configures a product through to storefront visibility", a
   await page.getByRole("button", { name: "Buy Now" }).click();
   await expect(page).toHaveURL(/\/checkout$/);
   await expect(
-    page.getByRole("heading", { name: "Delivery location" }),
+    page.getByRole("heading", { name: "Delivery", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Order summary" }),
@@ -1599,7 +1599,7 @@ test("catalog operator configures a product through to storefront visibility", a
   expect(directQuoteResponse.status()).toBe(201);
   const directQuote = await directQuoteResponse.json();
   await expect(
-    directCheckoutSummary.getByRole("button", { name: "Place COD order" }),
+    directCheckoutSummary.getByRole("button", { name: /^Place order/ }),
   ).toBeVisible();
   await expect(page.getByLabel("Full name")).toBeVisible();
   await expect(
@@ -1715,7 +1715,7 @@ test("catalog operator configures a product through to storefront visibility", a
     createdOrderId = (await response.json()).id as string;
     await route.abort("connectionreset");
   });
-  await page.getByRole("button", { name: "Place COD order" }).click();
+  await page.getByRole("button", { name: /^Place order/ }).click();
   await expect.poll(() => checkoutRequestAborted).toBe(true);
   await expect(page.locator("form").getByRole("alert")).toBeVisible();
   expect(checkoutRequestAborted).toBe(true);
@@ -2186,7 +2186,7 @@ test("catalog operator configures a product through to storefront visibility", a
   await page
     .getByLabel("Delivery address")
     .fill("House 8, Road 3, near the market");
-  await page.getByRole("button", { name: "Place COD order" }).click();
+  await page.getByRole("button", { name: /^Place order/ }).click();
   await expect(page).toHaveURL(/\/orders\/[0-9a-f-]{36}$/i);
   const guestOrderUrl = page.url();
   expect(guestOrderUrl).not.toMatch(/token|credential|access/i);

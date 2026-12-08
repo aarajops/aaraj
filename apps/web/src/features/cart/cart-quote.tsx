@@ -391,14 +391,15 @@ export function CartQuote({
       }
       className={
         mode === "checkout"
-          ? "min-w-0"
+          ? "min-w-0 space-y-4"
           : "mt-8 rounded-2xl border border-border p-5 sm:p-7"
       }
       id="delivery-and-order-total"
     >
-      <h2 className="text-xl font-semibold">
-        {mode === "checkout" ? "Delivery location" : "Delivery and order total"}
-      </h2>
+      {/* Checkout puts this inside its own "Delivery address" step. */}
+      {mode === "cart" && (
+        <h2 className="text-xl font-semibold">Delivery and order total</h2>
+      )}
       {hasUnavailableLines && (
         <p className="mt-4 text-sm text-destructive" role="status">
           Remove unavailable or out-of-stock items from your cart before
@@ -430,7 +431,7 @@ export function CartQuote({
         <DeliveryLocationLoadingSkeleton mode={mode} />
       ) : geography ? (
         <form
-          className="mt-5 grid gap-4 sm:grid-cols-2"
+          className={`grid gap-4 sm:grid-cols-2 ${mode === "cart" ? "mt-5" : ""}`}
           noValidate
           onSubmit={handleSubmit(submitQuote)}
         >

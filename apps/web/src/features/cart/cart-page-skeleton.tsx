@@ -98,7 +98,9 @@ export function DeliveryLocationLoadingSkeleton({
 }) {
   return (
     <LoadingRegion label="delivery locations">
-      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+      <div
+        className={`grid gap-4 sm:grid-cols-2 ${mode === "cart" ? "mt-5" : ""}`}
+      >
         {[0, 1].map((field) => (
           <div className="grid gap-2" key={field}>
             <Skeleton className="h-4 w-20" />
