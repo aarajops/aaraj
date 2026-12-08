@@ -449,6 +449,12 @@ export function ComboPurchase({
             // Sold-out colors are hidden; colors missing the size are dimmed.
             const colors = availableColors(style);
             const swatches = getColorSwatches(style, colors);
+            // The product picker replaces the "Name - Color" title, so name
+            // the color unless text color chips already show it.
+            const showColorName =
+              styles.length > 1 &&
+              Boolean(slot.color) &&
+              (colors.length < 2 || swatches !== null);
             const sizes = orderedSizes(
               style.components.flatMap(({ variants }) =>
                 variants.map(({ sizeLabel }) => sizeLabel),
@@ -464,8 +470,8 @@ export function ComboPurchase({
               >
                 <div>
                   {styles.length > 1 && styles.length <= 3 ? (
-                    // A few products: tap to switch, so any item can repeat a
-                    // product (two jackets, or one jacket in two sizes).
+                    // Any item can take any product (two jackets, or one jacket
+                    // in two sizes). Chips for a few products, a dropdown beyond.
                     <fieldset data-slot-step="product">
                       <legend className="sr-only">
                         Product for item {itemNumber}
@@ -542,73 +548,67 @@ export function ComboPurchase({
                     <span className="sr-only">Item {itemNumber} ready</span>
                   )}
                 </div>
-                {colors.length > 1 ? (
+                {(colors.length > 1 || showColorName) && (
                   <fieldset data-slot-step="color">
                     <legend className="sr-only">
                       Color for item {itemNumber}
                     </legend>
                     <div className="flex flex-wrap items-center gap-2">
-                      {colors.map((color, colorIndex) => {
-                        const selected = sameOption(slot.color, color);
-                        const available =
-                          !slot.size ||
-                          colorsInSize(style, slot.size).some((option) =>
-                            sameOption(option, color),
+                      {colors.length > 1 &&
+                        colors.map((color, colorIndex) => {
+                          const selected = sameOption(slot.color, color);
+                          const available =
+                            !slot.size ||
+                            colorsInSize(style, slot.size).some((option) =>
+                              sameOption(option, color),
+                            );
+                          const swatch = swatches?.[colorIndex];
+                          return swatch ? (
+                            <button
+                              aria-label={color}
+                              aria-pressed={selected}
+                              className={`relative size-11 overflow-hidden rounded-md border bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 ${selected ? "border-transparent ring-2 ring-primary ring-offset-2 ring-offset-background" : "border-border"}`}
+                              disabled={!available && !selected}
+                              key={color}
+                              onClick={() => chooseSlotColor(slotIndex, color)}
+                              title={color}
+                              type="button"
+                            >
+                              <Image
+                                alt=""
+                                className="object-contain"
+                                fill
+                                sizes="44px"
+                                src={swatch.card.src}
+                              />
+                            </button>
+                          ) : (
+                            <Button
+                              aria-pressed={selected}
+                              className={
+                                available || selected
+                                  ? undefined
+                                  : "relative border-border/50 text-muted-foreground/50 disabled:opacity-100"
+                              }
+                              disabled={!available && !selected}
+                              key={color}
+                              onClick={() => chooseSlotColor(slotIndex, color)}
+                              size="sm"
+                              type="button"
+                              variant={selected ? "default" : "outline"}
+                            >
+                              {color}
+                              {!available && !selected && <StrikeThrough />}
+                            </Button>
                           );
-                        const swatch = swatches?.[colorIndex];
-                        return swatch ? (
-                          <button
-                            aria-label={color}
-                            aria-pressed={selected}
-                            className={`relative size-11 overflow-hidden rounded-md border bg-background outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 ${selected ? "border-transparent ring-2 ring-primary ring-offset-2 ring-offset-background" : "border-border"}`}
-                            disabled={!available && !selected}
-                            key={color}
-                            onClick={() => chooseSlotColor(slotIndex, color)}
-                            title={color}
-                            type="button"
-                          >
-                            <Image
-                              alt=""
-                              className="object-contain"
-                              fill
-                              sizes="44px"
-                              src={swatch.card.src}
-                            />
-                          </button>
-                        ) : (
-                          <Button
-                            aria-pressed={selected}
-                            className={
-                              available || selected
-                                ? undefined
-                                : "relative border-border/50 text-muted-foreground/50 disabled:opacity-100"
-                            }
-                            disabled={!available && !selected}
-                            key={color}
-                            onClick={() => chooseSlotColor(slotIndex, color)}
-                            size="sm"
-                            type="button"
-                            variant={selected ? "default" : "outline"}
-                          >
-                            {color}
-                            {!available && !selected && <StrikeThrough />}
-                          </Button>
-                        );
-                      })}
-                      {styles.length > 1 && slot.color && (
-                        <span className="ml-1 text-sm text-muted-foreground">
+                        })}
+                      {showColorName && (
+                        <span className="text-sm text-muted-foreground">
                           {slot.color}
                         </span>
                       )}
                     </div>
                   </fieldset>
-                ) : (
-                  styles.length > 1 &&
-                  slot.color && (
-                    <p className="text-sm text-muted-foreground">
-                      {slot.color}
-                    </p>
-                  )
                 )}
                 <fieldset data-slot-step="size">
                   <legend className="sr-only">
