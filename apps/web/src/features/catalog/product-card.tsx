@@ -5,7 +5,6 @@ import type { CatalogPublishedProductListItem } from "@aaraj/contracts";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { OutOfStockStatus } from "@/features/catalog/out-of-stock-status";
 import { ProductLinkStatus } from "@/features/catalog/product-link-status";
 import { ProductPrice } from "@/features/catalog/product-price";
 
@@ -40,8 +39,8 @@ export function ProductCard({
   const hoverImage = product.images[1];
   const Heading = headingLevel;
   const soldOutBar = !product.inStock && (
-    <span className="absolute inset-x-0 top-1/2 flex -translate-y-1/2 justify-center bg-background/90 py-2.5">
-      <OutOfStockStatus />
+    <span className="absolute inset-x-0 top-1/2 flex -translate-y-1/2 justify-center bg-background/90 py-2.5 text-sm font-medium text-foreground">
+      Sold out
     </span>
   );
 
@@ -49,7 +48,7 @@ export function ProductCard({
     <article className="flex h-full flex-col">
       {primaryImage ? (
         <Link
-          aria-label={`View ${product.name}${product.inStock ? "" : ", out of stock"}`}
+          aria-label={`View ${product.name}${product.inStock ? "" : ", sold out"}`}
           className="group/image block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           href={href}
         >
