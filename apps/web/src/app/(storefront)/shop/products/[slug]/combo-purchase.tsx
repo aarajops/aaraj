@@ -413,11 +413,6 @@ export function ComboPurchase({
         </div>
       </div>
 
-      {combo.selectionMode === "fixed_combo" && (
-        <p className="text-sm text-muted-foreground">
-          Choose one size for every item in the set.
-        </p>
-      )}
       {combo.selectionMode === "mix_colors_one_size" && (
         <p className="text-sm text-muted-foreground">
           Choose one size, then select exactly {combo.itemCount} items from the
@@ -814,11 +809,9 @@ export function ComboPurchase({
           <ArrowRight aria-hidden="true" /> Buy now
         </Button>
       </div>
-      {!complete && !slotMode && (
+      {!complete && combo.selectionMode === "mix_colors_one_size" && (
         <p aria-live="polite" className="text-sm text-muted-foreground">
-          {combo.selectionMode === "fixed_combo"
-            ? "Choose an available shared size to continue."
-            : `Choose exactly ${combo.itemCount} available items to continue.`}
+          Choose exactly {combo.itemCount} available items to continue.
         </p>
       )}
       {whatsappHref && (
