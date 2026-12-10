@@ -57,6 +57,7 @@ export class CatalogMediaManageGuard implements CanActivate {
     if (this.activeMediaOperations >= MAX_CATALOG_MEDIA_UPLOAD_CONCURRENCY) {
       throw new HttpException(
         {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
           message: "Catalog media processing capacity is busy. Retry shortly.",
           // Retain this code for compatibility with clients handling uploads.
           errorCode: "CATALOG_MEDIA_UPLOAD_BUSY",

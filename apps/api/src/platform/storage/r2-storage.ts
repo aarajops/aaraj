@@ -11,6 +11,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { createHash } from "node:crypto";
+import { Agent as HttpsAgent } from "node:https";
 
 export type UploadedImageContentType =
   "image/jpeg" | "image/png" | "image/webp";
@@ -90,6 +91,13 @@ export class R2Storage implements OnApplicationShutdown, OnModuleInit {
           secretAccessKey: configuration.secretAccessKey,
         },
         requestHandler: {
+          // The production host's IPv6 route to R2 drops packets badly enough
+          // that multi-megabyte PUTs stall until the request timeout.
+          httpsAgent: new HttpsAgent({
+            keepAlive: true,
+            maxSockets: 50,
+            family: 4,
+          }),
           connectionTimeout: R2_CONNECTION_TIMEOUT_MS,
           requestTimeout: R2_REQUEST_TIMEOUT_MS,
           throwOnRequestTimeout: true,
