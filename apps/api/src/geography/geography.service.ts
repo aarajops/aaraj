@@ -9,6 +9,7 @@ import {
   BangladeshGeographySchema,
   type QuoteDestinationRef,
 } from "@aaraj/contracts";
+import type { AuditTransaction } from "../platform/audit/audit.types.js";
 import { DatabaseService } from "../platform/database/database.service.js";
 import { geographyLocation, geographySnapshot } from "./geography-schema.js";
 
@@ -47,8 +48,11 @@ export class GeographyService {
     });
   }
 
-  async resolveDestination(input: QuoteDestinationRef) {
-    const snapshots = await this.database.db
+  async resolveDestination(
+    input: QuoteDestinationRef,
+    transaction?: AuditTransaction,
+  ) {
+    const snapshots = await (transaction ?? this.database.db)
       .select({ version: geographySnapshot.version })
       .from(geographySnapshot)
       .where(eq(geographySnapshot.active, true))
@@ -61,7 +65,7 @@ export class GeographyService {
       );
     }
 
-    return this.resolveDestinationInSnapshot(input);
+    return this.resolveDestinationInSnapshot(input, transaction);
   }
 
   async resolveStoredDestination(input: QuoteDestinationRef) {
@@ -74,10 +78,13 @@ export class GeographyService {
     return this.resolveDestinationInSnapshot(input);
   }
 
-  private async resolveDestinationInSnapshot(input: QuoteDestinationRef) {
+  private async resolveDestinationInSnapshot(
+    input: QuoteDestinationRef,
+    transaction?: AuditTransaction,
+  ) {
     const ids = [input.divisionId, input.districtId];
     if (input.upazilaId) ids.push(input.upazilaId);
-    const rows = await this.database.db
+    const rows = await (transaction ?? this.database.db)
       .select({
         id: geographyLocation.id,
         level: geographyLocation.level,

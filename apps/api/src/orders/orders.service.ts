@@ -594,8 +594,6 @@ export class OrdersService implements OrdersPathaoPort {
         );
       }
 
-      const reference = await allocateOrderReference(tx);
-
       const reservation = await this.inventory.reserveWithinTransaction(tx, {
         commandId: orderId,
         lines: quote.lines.map(({ variantId, quantity }) => ({
@@ -604,6 +602,7 @@ export class OrdersService implements OrdersPathaoPort {
         })),
       });
       const address = this.resolveAddress(addressInput, quote.destination);
+      const reference = await allocateOrderReference(tx);
       const row = await persistOrderSnapshot(tx, {
         id: orderId,
         reference,
@@ -664,6 +663,13 @@ export class OrdersService implements OrdersPathaoPort {
     const draft = await this.drafts.getEligible(id);
     const owner = draftOwner(draft);
     const normalizedInput = normalizeCheckoutInput(input.address);
+    const ownerCustomerId =
+      owner.kind === "customer" ? owner.customerId : undefined;
+    const guestCartId = readDraftGuestCartId(draft);
+    const cartContext = await this.cart.getQuoteContext(
+      ownerCustomerId,
+      guestCartId,
+    );
     const orderId = randomUUID();
     let saved: OrderRow;
     try {
@@ -689,13 +695,13 @@ export class OrdersService implements OrdersPathaoPort {
             errorCode: "DRAFT_STALE",
           });
         }
-        const guestCartId = readDraftGuestCartId(current);
-        const cartContext = await this.cart.getQuoteContext(
-          owner.kind === "customer" ? owner.customerId : undefined,
-          guestCartId,
-        );
         if (
           cartContext.cart.revision !== current.cartRevision ||
+          (await this.cart.getRevisionWithinTransaction(
+            tx,
+            ownerCustomerId,
+            guestCartId,
+          )) !== current.cartRevision ||
           !checkoutDraftMatchesCart(
             readDraftItems(current),
             cartContext.cart,
@@ -754,7 +760,6 @@ export class OrdersService implements OrdersPathaoPort {
             { errorCode: "DRAFT_PREVIEW_CHANGED" },
           );
         }
-        const reference = await allocateOrderReference(tx);
         const reservation = await this.inventory.reserveWithinTransaction(tx, {
           commandId: orderId,
           lines: quote.lines.map(({ variantId, quantity }) => ({
@@ -762,6 +767,7 @@ export class OrdersService implements OrdersPathaoPort {
             quantity,
           })),
         });
+        const reference = await allocateOrderReference(tx);
         const row = await persistOrderSnapshot(tx, {
           id: orderId,
           reference,
@@ -820,7 +826,7 @@ export class OrdersService implements OrdersPathaoPort {
     }
     if (owner.kind === "guest") {
       await this.cart.clearGuestCartAfterCheckout(
-        readDraftGuestCartId(draft),
+        guestCartId,
         draft.cartRevision,
       );
     }
@@ -1003,96 +1009,18 @@ export class OrdersService implements OrdersPathaoPort {
           },
         );
         const reference = await allocateOrderReference(transaction);
-
-        const [row] = await transaction
-          .insert(customerOrder)
-          .values({
-            id: orderId,
-            reference,
-            customerId: owner.kind === "customer" ? owner.customerId : null,
-            guestCartHash: owner.kind === "guest" ? owner.guestCartHash : null,
-            guestAccessTokenHash: guestCredential
-              ? sha256(guestCredential)
-              : null,
-            guestAccessExpiresAt: guestCredential
-              ? sql`now() + interval '30 days'`
-              : null,
-            quoteId: quote.id,
-            cartRevision: quote.cartRevision,
-            reservationId: reservation.id,
-            addressSnapshot: encryptOrderAddressSnapshot(orderId, address),
-            addressSearchTokens: orderAddressSearchTokens(address),
-            status: "pending",
-            paymentMethod: "cod",
-            collectionStatus: "uncollected",
-            fulfillmentStatus: "not_started",
-            merchandiseGrossBdt: quote.merchandiseGrossBdt,
-            deliveryAmountBdt: quote.delivery.grossAmountBdt,
-            totalBdt: quote.totalBdt,
-            codAmountDueBdt: quote.totalBdt,
-            deliverySnapshot: {
-              tariffVersion: quote.delivery.tariffVersion,
-              effectiveFrom: quote.delivery.effectiveFrom,
-              zone: quote.delivery.zone,
-              geographyVersion: quote.destination.geographyVersion,
-              divisionId: quote.destination.divisionId,
-              districtId: quote.destination.districtId,
-              upazilaId: quote.destination.upazilaId,
-            },
-          })
-          .returning({
-            id: customerOrder.id,
-            reference: customerOrder.reference,
-            totalBdt: customerOrder.totalBdt,
-            codAmountDueBdt: customerOrder.codAmountDueBdt,
-            status: customerOrder.status,
-            paymentMethod: customerOrder.paymentMethod,
-            collectionStatus: customerOrder.collectionStatus,
-            fulfillmentStatus: customerOrder.fulfillmentStatus,
-            createdAt: customerOrder.createdAt,
-            guestAccessExpiresAt: customerOrder.guestAccessExpiresAt,
-            cartRevision: customerOrder.cartRevision,
-          });
-        if (!row) throw new Error("Order insert returned no row.");
-
-        if (quote.comboGroups.length > 0) {
-          await transaction.insert(orderComboGroup).values(
-            quote.comboGroups.map((group) => ({
-              id: group.groupId,
-              orderId,
-              comboProductId: group.productId,
-              comboRevision: group.comboRevision,
-              comboName: group.comboName,
-              selectionMode: group.selectionMode,
-              quantity: group.quantity,
-              unitPriceBdt: group.unitPriceBdt,
-              grossAmountBdt: group.grossAmountBdt,
-              selections: group.selections,
-              deliveryOutcome: "pending" as const,
-              outcomeReason: null,
-            })),
-          );
-        }
-        await transaction.insert(customerOrderLine).values(
-          quote.lines.map((line) => ({
-            orderId,
-            variantId: line.variantId,
-            comboGroupId: line.comboGroupId,
-            acceptedQuantity: null,
-            quantity: line.quantity,
-            unitPriceBdt: line.unitPriceBdt,
-            grossAmountBdt: line.grossAmountBdt,
-            productSnapshot: {
-              productName: line.productName,
-              color: line.color,
-              sizeLabel: line.sizeLabel,
-              compareAtPriceBdt: line.compareAtPriceBdt,
-              ...(line.selectionIndex === undefined
-                ? {}
-                : { selectionIndex: line.selectionIndex }),
-            },
-          })),
-        );
+        const row = await persistOrderSnapshot(transaction, {
+          id: orderId,
+          reference,
+          owner,
+          guestCredential,
+          quote,
+          cartRevision: quote.cartRevision,
+          reservationId: reservation.id,
+          addressSnapshot: address,
+          status: "pending",
+          fulfillmentStatus: "not_started",
+        });
         await transaction.insert(orderIdempotency).values({
           ownerHash,
           keyHash,

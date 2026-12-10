@@ -228,24 +228,21 @@ export class CatalogService {
 
   async findPurchasableCombos(productIds: readonly string[]) {
     if (productIds.length === 0) return [];
-    return this.database.db.transaction(async (transaction) => {
-      const combos = await this.findPurchasableCombosWithinTransaction(
-        transaction,
-        productIds,
+    const combos = await this.database.db.transaction((transaction) =>
+      this.findPurchasableCombosWithinTransaction(transaction, productIds),
+    );
+    if (combos.length === 0) return [];
+    const imagesByProduct = await this.loadReadyProductImages(
+      combos.map(({ productId }) => productId),
+    );
+    return combos.map((combo) => {
+      const image = (imagesByProduct.get(combo.productId) ?? []).find(
+        ({ variantId }) => variantId === null,
       );
-      if (combos.length === 0) return [];
-      const imagesByProduct = await this.loadReadyProductImages(
-        combos.map(({ productId }) => productId),
-      );
-      return combos.map((combo) => {
-        const image = (imagesByProduct.get(combo.productId) ?? []).find(
-          ({ variantId }) => variantId === null,
-        );
-        return {
-          ...combo,
-          image: image ? { ...image.card, altText: image.altText } : null,
-        };
-      });
+      return {
+        ...combo,
+        image: image ? { ...image.card, altText: image.altText } : null,
+      };
     });
   }
 

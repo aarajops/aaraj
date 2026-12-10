@@ -1482,6 +1482,126 @@ describe("COD Orders and checkout", () => {
     expect(savedOrders).toHaveLength(1);
   });
 
+  async function addGuestCombo(
+    cart: GuestCart,
+    productId: string,
+    selections: ReadonlyArray<{ componentId: string; variantId: string }>,
+    quantity = 1,
+  ) {
+    const response = await request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/cart/combos`)
+      .set("Origin", origin)
+      .set("Cookie", cart.cookie)
+      .send({
+        revision: cart.revision,
+        productId,
+        comboRevision: 1,
+        selections,
+        quantity,
+      })
+      .expect(201);
+    const setCookie = setCookieHeaders(response.headers).find((value) =>
+      value.startsWith(`${cartCookieName}=`),
+    );
+    if (setCookie) cart.cookie = setCookie.split(";")[0]!;
+    cart.revision = response.body.revision as number;
+  }
+
+  it("checks out more than fifty combo lines and more than ten units of one variant", async () => {
+    const combo = await createComboFixture(30, 3, "mix_sizes_and_colors");
+    const sharedVariantId = combo.componentSelections[0]!.variantId;
+    const choices = [
+      combo.variants,
+      combo.redVariants,
+      combo.differentSizeVariants,
+    ];
+    const configurations = choices
+      .flatMap((first) =>
+        choices.flatMap((second) =>
+          choices.map((third) => [first, second, third]),
+        ),
+      )
+      .slice(0, 17);
+    const cart = await newGuestCart([sharedVariantId], 10);
+    for (const configuration of configurations) {
+      await addGuestCombo(
+        cart,
+        combo.productId,
+        combo.components.map((component, index) => ({
+          componentId: component.id,
+          variantId: configuration[index]!.find(
+            ({ productId }) => productId === component.productId,
+          )!.id,
+        })),
+      );
+    }
+    const quote = await createQuote(cart.cookie);
+    const key = randomUUID();
+    const cookie = await prepareGuestCheckout(cart.cookie, key);
+
+    const response = await placeOrder(
+      cookie,
+      checkoutBody(quote.id),
+      key,
+    ).expect(201);
+
+    expect(
+      await database.db
+        .select()
+        .from(customerOrderLine)
+        .where(eq(customerOrderLine.orderId, response.body.id as string)),
+    ).toHaveLength(52);
+    expect((await stockFor(sharedVariantId)).quantityReserved).toBe(19);
+  });
+
+  it("places parallel guest and staff Orders for one variant beyond the database pool size", async () => {
+    const variantId = await createVariant(20);
+    const guests = [];
+    for (let index = 0; index < 8; index += 1) {
+      const cart = await newGuestCart([variantId]);
+      const quote = await createQuote(cart.cookie);
+      const key = randomUUID();
+      const cookie = await prepareGuestCheckout(cart.cookie, key);
+      guests.push({ cookie, quoteId: quote.id, key });
+    }
+    const manualInput = {
+      customerId: null,
+      address: checkoutBody(randomUUID()).address,
+      lines: [{ variantId, quantity: 1 }],
+      combos: [],
+    };
+    const preview = await request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/orders/manage/manual/preview`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send(manualInput)
+      .expect(200);
+
+    const responses = await Promise.all([
+      ...guests.map(({ cookie, quoteId, key }) =>
+        placeOrder(cookie, checkoutBody(quoteId), key),
+      ),
+      ...Array.from({ length: 4 }, () =>
+        request(app.getHttpServer())
+          .post(`${API_V1_BASE_PATH}/orders/manage/manual`)
+          .set("Origin", origin)
+          .set("Cookie", staff.cookie)
+          .set("Idempotency-Key", randomUUID())
+          .send({
+            ...manualInput,
+            acceptedTotalBdt: preview.body.totalBdt,
+            previewFingerprint: preview.body.fingerprint,
+            customerAgreed: true,
+          }),
+      ),
+    ]);
+
+    expect(responses.map(({ status }) => status)).toEqual(
+      Array<number>(12).fill(201),
+    );
+    expect((await stockFor(variantId)).quantityReserved).toBe(12);
+  });
+
   it("rejects checkout when a Combo configuration changes after it entered the cart", async () => {
     const combo = await createComboFixture(2, 3, "mix_sizes_and_colors");
     const cartResponse = await request(app.getHttpServer())
