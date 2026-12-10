@@ -55,6 +55,7 @@ export class StorefrontAssetManageGuard implements CanActivate {
     if (this.activeUploads >= MAX_ACTIVE_UPLOADS_PER_PROCESS) {
       throw new HttpException(
         {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
           message: "Storefront image upload capacity is busy. Retry shortly.",
           errorCode: "STOREFRONT_ASSET_UPLOAD_BUSY",
         },

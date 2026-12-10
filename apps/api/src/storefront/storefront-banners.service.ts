@@ -722,6 +722,7 @@ function storefrontBannerUnavailable(): ServiceUnavailableException {
 
 function storefrontBannerStorageUnavailable(): ServiceUnavailableException {
   return new ServiceUnavailableException({
+    statusCode: 503,
     message: "Storefront image storage is temporarily unavailable.",
     errorCode: "STOREFRONT_ASSET_STORAGE_UNAVAILABLE",
   });

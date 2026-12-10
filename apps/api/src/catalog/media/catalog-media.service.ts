@@ -504,6 +504,7 @@ export class CatalogMediaService {
     } catch (error: unknown) {
       this.logStorageFailure("get", record.id, error);
       throw new ConflictException({
+        statusCode: 409,
         message:
           "The saved upload source is unavailable. Choose the original file to recover this upload.",
         errorCode: "CATALOG_MEDIA_SOURCE_UNAVAILABLE",
@@ -1312,6 +1313,7 @@ function toCatalogMedia(record: UploadRecord): CatalogMedia {
 
 function mediaStorageUnavailable(): ServiceUnavailableException {
   return new ServiceUnavailableException({
+    statusCode: 503,
     message: "Catalog media storage is temporarily unavailable.",
     errorCode: "CATALOG_MEDIA_STORAGE_UNAVAILABLE",
   });

@@ -385,6 +385,7 @@ function storefrontConfigurationUnavailable(): ServiceUnavailableException {
 
 function storefrontAssetStorageUnavailable(): ServiceUnavailableException {
   return new ServiceUnavailableException({
+    statusCode: 503,
     message: "Storefront media storage is temporarily unavailable.",
     errorCode: "STOREFRONT_ASSET_STORAGE_UNAVAILABLE",
   });
