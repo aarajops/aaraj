@@ -1254,6 +1254,24 @@ describe("COD Orders and checkout", () => {
       .where(eq(orderComboGroup.orderId, created.body.id as string));
     if (!group) throw new Error("The combo order group was not saved.");
     await confirmOrder(created.body.id as string);
+    const discounted = await request(app.getHttpServer())
+      .patch(`${API_V1_BASE_PATH}/orders/manage/${created.body.id}/discount`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({
+        manualDiscountBdt: 150,
+        expectedManualDiscountBdt: 0,
+        reason: "Customer requested a phone discount on the Combo",
+      })
+      .expect(200);
+    expect(discounted.body).toMatchObject({
+      canEditDiscount: true,
+      manualDiscountBdt: 150,
+    });
+    const discountedOrder = await orderById(created.body.id as string);
+    expect(discountedOrder!.totalBdt).toBe(
+      combo.priceBdt * 2 + discountedOrder!.deliveryAmountBdt - 150,
+    );
     await dispatchOrder(created.body.id as string, staff.cookie).expect(201);
     await request(app.getHttpServer())
       .post(
@@ -1301,10 +1319,117 @@ describe("COD Orders and checkout", () => {
       selectionsInOrder[1]!.unitPriceBdt * 2;
     const savedOrder = await orderById(created.body.id as string);
     expect(partial.body.comboGroups[0].deliveryOutcome).toBe("incomplete");
+    // The discount is scaled to the accepted share, rounded half up.
+    const merchandise = savedOrder!.merchandiseGrossBdt;
+    const acceptedDiscount = Math.floor(
+      (150 * Math.min(acceptedIndividualPrice, merchandise) +
+        Math.floor(merchandise / 2)) /
+        merchandise,
+    );
+    expect(acceptedDiscount).toBeLessThan(150);
     expect(partial.body.codAmountDueBdt).toBe(
       acceptedIndividualPrice +
         savedOrder!.deliveryAmountBdt -
-        savedOrder!.manualDiscountBdt,
+        acceptedDiscount,
+    );
+  });
+
+  it("reconciles a Combo on an Order whose regular items were only partly accepted", async () => {
+    const combo = await createComboFixture(4, 3, "mix_sizes_and_colors");
+    const regularVariant = await createVariant(5, 300);
+    const comboCart = await request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/cart/combos`)
+      .set("Origin", origin)
+      .send({
+        revision: 0,
+        productId: combo.productId,
+        comboRevision: 1,
+        selections: combo.componentSelections,
+        quantity: 1,
+      })
+      .expect(201);
+    const cookie = setCookieHeaders(comboCart.headers)
+      .find((value) => value.startsWith(`${cartCookieName}=`))!
+      .split(";")[0]!;
+    await request(app.getHttpServer())
+      .put(`${API_V1_BASE_PATH}/cart/lines/${regularVariant}`)
+      .set("Origin", origin)
+      .set("Cookie", cookie)
+      .send({ revision: comboCart.body.revision, quantity: 2 })
+      .expect(200);
+    const quote = await request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/quotes`)
+      .set("Origin", origin)
+      .set("Cookie", cookie)
+      .send(destinationRef())
+      .expect(201);
+    const key = randomUUID();
+    const checkoutCookie = await prepareGuestCheckout(cookie, key);
+    const created = await placeOrder(
+      checkoutCookie,
+      checkoutBody(quote.body.id),
+      key,
+    ).expect(201);
+    const orderId = created.body.id as string;
+    await confirmOrder(orderId);
+    await dispatchOrder(orderId, staff.cookie).expect(201);
+    await request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/orders/manage/${orderId}/fulfillment-outcome`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({
+        outcome: "partially_delivered",
+        reason: "The customer kept one of the two regular items.",
+        acceptedItems: [{ variantId: regularVariant, quantity: 1 }],
+      })
+      .expect(201);
+    const [group] = await database.db
+      .select()
+      .from(orderComboGroup)
+      .where(eq(orderComboGroup.orderId, orderId));
+    const selections = group!.selections as Array<{
+      componentId: string;
+      selectionIndex: number;
+      unitPriceBdt: number;
+    }>;
+    const reconciled = await request(app.getHttpServer())
+      .post(
+        `${API_V1_BASE_PATH}/orders/manage/${orderId}/combo-fulfillment-outcome`,
+      )
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({
+        groupId: group!.id,
+        outcome: "incomplete",
+        reason: "Only the first Combo item was received.",
+        acceptedComponents: [
+          {
+            componentId: selections[0]!.componentId,
+            selectionIndex: 0,
+            quantity: 1,
+          },
+        ],
+      })
+      .expect(201);
+    const saved = await orderById(orderId);
+    expect(reconciled.body.codAmountDueBdt).toBe(
+      300 + selections[0]!.unitPriceBdt + saved!.deliveryAmountBdt,
+    );
+
+    // The order review sends kept regular items with every outcome, including
+    // a later return, and staff can correct the kept quantity there.
+    const returned = await request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/orders/manage/${orderId}/fulfillment-outcome`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({
+        outcome: "returned",
+        reason: "The courier returned the Combo; both regular items were kept.",
+        acceptedItems: [{ variantId: regularVariant, quantity: 2 }],
+      })
+      .expect(201);
+    expect(returned.body.codAmountDueBdt).toBe(
+      600 + selections[0]!.unitPriceBdt + saved!.deliveryAmountBdt,
     );
   });
 

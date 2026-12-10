@@ -113,6 +113,7 @@ function OrderDetailsSheetContent({
     null,
   );
   const [comboEditPending, setComboEditPending] = useState(false);
+  const comboEditorOpen = editingComboGroupId !== null;
   const [orderEditPending, setOrderEditPending] = useState(false);
   const [orderEditError, setOrderEditError] = useState<string | null>(null);
   const [catalogSelection, setCatalogSelection] =
@@ -916,7 +917,7 @@ function OrderDetailsSheetContent({
               />
             </dl>
 
-            {order.canEditDiscount && !itemEditorOpen && (
+            {order.canEditDiscount && !itemEditorOpen && !comboEditorOpen && (
               <div className="grid gap-3">
                 {!discountEditorOpen && removeVariantId === null && (
                   <div className="flex justify-end">
