@@ -249,7 +249,10 @@ export class QuoteService {
         "Add an item before requesting a quote.",
       );
     }
-    const destination = await this.geography.resolveDestination(input);
+    const destination = await this.geography.resolveDestination(
+      input,
+      transaction,
+    );
     const tariff = transaction
       ? await this.delivery.resolveDeliveryFeeWithinTransaction(
           transaction,
@@ -303,13 +306,15 @@ export class QuoteService {
         grossAmountBdt,
       };
     });
+    const comboProductIds = comboLines.map(({ productId }) => productId);
     const currentCombos =
       knownCombos ??
-      (comboLines.length
-        ? await this.catalog.findPurchasableCombos(
-            comboLines.map(({ productId }) => productId),
+      (transaction
+        ? await this.catalog.findPurchasableCombosWithinTransaction(
+            transaction,
+            comboProductIds,
           )
-        : []);
+        : await this.catalog.findPurchasableCombos(comboProductIds));
     const comboById = new Map(
       currentCombos.map((combo) => [combo.productId, combo]),
     );

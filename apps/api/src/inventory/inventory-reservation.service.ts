@@ -8,8 +8,7 @@ import {
 } from "@nestjs/common";
 import {
   CartVariantIdSchema,
-  MAX_CART_LINES,
-  MAX_CART_QUANTITY_PER_VARIANT,
+  MAX_ORDER_COMPONENT_LINES,
 } from "@aaraj/contracts";
 import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { AuditService } from "../platform/audit/audit.service.js";
@@ -191,19 +190,6 @@ export class InventoryReservationService implements InventoryReservationPort {
     const existingQuantities = new Map(
       existingLines.map(({ variantId, quantity }) => [variantId, quantity]),
     );
-    if (
-      lines.some(
-        ({ variantId, quantity }) =>
-          (existingQuantities.get(variantId) ?? 0) + quantity >
-          MAX_CART_QUANTITY_PER_VARIANT,
-      )
-    ) {
-      throw new ConflictException(
-        `A reserved variant cannot exceed ${MAX_CART_QUANTITY_PER_VARIANT} units.`,
-        { errorCode: "ORDER_ITEM_QUANTITY_LIMIT_REACHED" },
-      );
-    }
-
     await ensureStockBalances(transaction, lines);
     await applyStockBalanceDeltas(transaction, lines, "reserve");
 
@@ -605,32 +591,22 @@ function aggregateLines(
   if (
     !Array.isArray(input) ||
     input.length === 0 ||
-    input.length > MAX_CART_LINES
+    input.length > MAX_ORDER_COMPONENT_LINES
   ) {
     throw new BadRequestException(
-      `A reservation must contain between 1 and ${MAX_CART_LINES} lines.`,
+      `A reservation must contain between 1 and ${MAX_ORDER_COMPONENT_LINES} lines.`,
     );
   }
 
   const quantities = new Map<string, number>();
   for (const line of input) {
     const variantId = requireUuid(line.variantId, "variantId");
-    if (
-      !Number.isSafeInteger(line.quantity) ||
-      line.quantity < 1 ||
-      line.quantity > MAX_CART_QUANTITY_PER_VARIANT
-    ) {
+    if (!Number.isSafeInteger(line.quantity) || line.quantity < 1) {
       throw new BadRequestException(
-        `Each variant quantity must be between 1 and ${MAX_CART_QUANTITY_PER_VARIANT}.`,
+        "Each variant quantity must be a positive integer.",
       );
     }
-    const quantity = (quantities.get(variantId) ?? 0) + line.quantity;
-    if (quantity > MAX_CART_QUANTITY_PER_VARIANT) {
-      throw new BadRequestException(
-        `The aggregated quantity for a variant cannot exceed ${MAX_CART_QUANTITY_PER_VARIANT}.`,
-      );
-    }
-    quantities.set(variantId, quantity);
+    quantities.set(variantId, (quantities.get(variantId) ?? 0) + line.quantity);
   }
 
   return [...quantities]

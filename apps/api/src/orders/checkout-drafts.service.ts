@@ -197,16 +197,12 @@ export class CheckoutDraftsService {
         owner.kind,
         owner.kind === "customer" ? owner.customerId : owner.guestCartHash,
       );
-      const currentCart = await this.cart.getQuoteContext(
-        customerId,
-        guestCartId,
-      );
       if (
-        !currentCart.owner ||
-        (currentCart.cart.lines.length === 0 &&
-          currentCart.cart.combos.length === 0) ||
-        currentCart.cart.revision !== context.cart.revision ||
-        !checkoutDraftMatchesCart(items, currentCart.cart)
+        (await this.cart.getRevisionWithinTransaction(
+          tx,
+          customerId,
+          guestCartId,
+        )) !== context.cart.revision
       ) {
         return null;
       }

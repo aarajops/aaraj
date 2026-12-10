@@ -247,6 +247,25 @@ export class CartService {
       : null;
   }
 
+  async getRevisionWithinTransaction(
+    transaction: AuditTransaction,
+    customerId: string | undefined,
+    guestCartId: string | undefined,
+  ): Promise<number> {
+    if (customerId) {
+      const [row] = await transaction
+        .select({ revision: customerCart.revision })
+        .from(customerCart)
+        .where(eq(customerCart.customerId, customerId))
+        .limit(1);
+      return row?.revision ?? EMPTY_CART.revision;
+    }
+    const id = parseGuestCartId(guestCartId);
+    if (!id) return EMPTY_CART.revision;
+    const state = await this.readGuestState(id, transaction);
+    return (state ?? EMPTY_CART).revision;
+  }
+
   async clearCart(
     customerId: string | undefined,
     guestCartId: string | undefined,
@@ -331,7 +350,7 @@ export class CartService {
     const id = parseGuestCartId(guestCartId);
     if (!id)
       throw new ConflictException("The guest cart is no longer available.");
-    const state = await this.readGuestState(id);
+    const state = await this.readGuestState(id, transaction);
     if ((state ?? EMPTY_CART).revision !== expectedRevision) {
       throw new ConflictException(
         "The cart changed during checkout. Request a fresh quote.",
@@ -374,7 +393,7 @@ export class CartService {
     ) {
       throw new ConflictException("The guest cart identity is invalid.");
     }
-    const state = await this.readGuestState(id);
+    const state = await this.readGuestState(id, transaction);
     if (state && state.revision !== expectedRevision) {
       throw new ConflictException(
         "The cart changed after this draft was saved.",
@@ -507,8 +526,8 @@ export class CartService {
       if (input.revision !== 0) throw staleRevision(0);
       id = randomBytes(32).toString("base64url");
     }
-    const next = await this.withGuestCartOwnerLock(id, async () => {
-      const state = await this.readGuestState(id);
+    const next = await this.withGuestCartOwnerLock(id, async (transaction) => {
+      const state = await this.readGuestState(id, transaction);
       const updated = setStoredLine(state ?? EMPTY_CART, input.revision, line);
       await this.writeGuestState(id, input.revision, updated);
       return updated;
@@ -576,8 +595,9 @@ export class CartService {
     }
     const id =
       parseGuestCartId(guestCartId) ?? randomBytes(32).toString("base64url");
-    const state = await this.withGuestCartOwnerLock(id, async () => {
-      const current = (await this.readGuestState(id)) ?? EMPTY_CART;
+    const state = await this.withGuestCartOwnerLock(id, async (transaction) => {
+      const current =
+        (await this.readGuestState(id, transaction)) ?? EMPTY_CART;
       const updated = addStoredComboLine(
         current,
         input.revision,
@@ -607,8 +627,8 @@ export class CartService {
     }
     const id = parseGuestCartId(guestCartId);
     if (!id) throw new NotFoundException("Combo cart line not found.");
-    const state = await this.withGuestCartOwnerLock(id, async () => {
-      const current = await this.readGuestState(id);
+    const state = await this.withGuestCartOwnerLock(id, async (transaction) => {
+      const current = await this.readGuestState(id, transaction);
       if (!current) throw new NotFoundException("Combo cart line not found.");
       const updated = setStoredComboQuantity(
         current,
@@ -638,8 +658,9 @@ export class CartService {
     }
     const id = parseGuestCartId(guestCartId);
     if (!id) return { cart: await this.toCart(EMPTY_CART) };
-    const state = await this.withGuestCartOwnerLock(id, async () => {
-      const current = (await this.readGuestState(id)) ?? EMPTY_CART;
+    const state = await this.withGuestCartOwnerLock(id, async (transaction) => {
+      const current =
+        (await this.readGuestState(id, transaction)) ?? EMPTY_CART;
       const updated = removeStoredComboLine(current, lineId, input.revision);
       await this.writeGuestState(id, input.revision, updated);
       return updated;
@@ -667,8 +688,8 @@ export class CartService {
       if (input.revision !== 0) throw staleRevision(0);
       return { cart: await this.toCart(EMPTY_CART), guestCartId: null };
     }
-    const next = await this.withGuestCartOwnerLock(id, async () => {
-      const state = await this.readGuestState(id);
+    const next = await this.withGuestCartOwnerLock(id, async (transaction) => {
+      const state = await this.readGuestState(id, transaction);
       if (!state) {
         if (input.revision !== 0) throw staleRevision(0);
         return EMPTY_CART;
@@ -769,7 +790,7 @@ export class CartService {
           .limit(1);
         const current = await readCustomerCartState(transaction, cart);
         if (receipt) return current;
-        const currentGuest = await this.readGuestState(id);
+        const currentGuest = await this.readGuestState(id, transaction);
         if (!currentGuest || currentGuest.revision !== guest.revision) {
           throw staleRevision(currentGuest?.revision ?? 0);
         }
@@ -1004,8 +1025,8 @@ export class CartService {
       throw new ConflictException("The guest cart is no longer available.");
     const [variant] = await this.catalog.findPurchasableVariants([variantId]);
     if (!variant) throw new NotFoundException("Product variant not found.");
-    const next = await this.withGuestCartOwnerLock(id, async () => {
-      const state = await this.readGuestState(id);
+    const next = await this.withGuestCartOwnerLock(id, async (transaction) => {
+      const state = await this.readGuestState(id, transaction);
       if (!state)
         throw new ConflictException("The guest cart is no longer available.");
       const updated = setStoredLine(state, input.revision, {
@@ -1027,8 +1048,8 @@ export class CartService {
     const id = parseGuestCartId(guestCartId);
     if (!id)
       throw new ConflictException("The guest cart is no longer available.");
-    const next = await this.withGuestCartOwnerLock(id, async () => {
-      const state = await this.readGuestState(id);
+    const next = await this.withGuestCartOwnerLock(id, async (transaction) => {
+      const state = await this.readGuestState(id, transaction);
       if (!state)
         throw new ConflictException("The guest cart is no longer available.");
       const updated = removeStoredLine(state, variantId, input.revision);
@@ -1401,7 +1422,10 @@ export class CartService {
     });
   }
 
-  private async readGuestState(id: string): Promise<CartStoredState | null> {
+  private async readGuestState(
+    id: string,
+    transaction?: AuditTransaction,
+  ): Promise<CartStoredState | null> {
     try {
       const redis = getRedisClient();
       let raw = await redis.get(this.guestKey(id));
@@ -1416,6 +1440,7 @@ export class CartService {
           !(await this.hasGuestRevisionReceipt(
             createHash("sha256").update(id).digest("hex"),
             state.revision,
+            transaction,
           ))
         ) {
           return state;
@@ -1514,12 +1539,12 @@ export class CartService {
 
   private async withGuestCartOwnerLock<T>(
     id: string,
-    operation: () => Promise<T>,
+    operation: (transaction: AuditTransaction) => Promise<T>,
   ): Promise<T> {
     const guestCartHash = createHash("sha256").update(id).digest("hex");
     return this.database.db.transaction(async (transaction) => {
       await lockCartOwner(transaction, "guest", guestCartHash);
-      return operation();
+      return operation(transaction);
     });
   }
 
