@@ -2032,7 +2032,7 @@ export class OrdersService implements OrdersPathaoPort {
         result.pathaoClaimStatus !== null,
       ),
       canEditItems: canEditPricing && order.comboGroups.length === 0,
-      canEditDiscount: canEditPricing && order.comboGroups.length === 0,
+      canEditDiscount: canEditPricing,
       canEditCombos:
         canEditPricing && order.comboGroups.some(isComboGroupEditable),
     });
@@ -2494,12 +2494,6 @@ export class OrdersService implements OrdersPathaoPort {
         .for("update")
         .limit(1);
       if (!row) throw orderNotFound();
-      if (await hasOrderComboGroups(transaction, row.id)) {
-        throw new ConflictException(
-          "Manual discounts cannot be applied to an Order that contains a combo.",
-          { errorCode: "ORDER_COMBO_DISCOUNT_NOT_ALLOWED" },
-        );
-      }
 
       const [pathaoClaim] = await transaction
         .select({ orderId: orderPathaoBookingClaim.orderId })
@@ -5213,15 +5207,16 @@ async function calculateFulfillmentCodDue(
   if (acceptedMerchandise === 0n) return 0;
   const originalMerchandise = BigInt(merchandiseGrossBdt);
   // Keep migrated orders on their saved discount rule until regular-item
-  // acceptance is explicit.
-  const hasExplicitStandaloneQuantities = standaloneRows.some(
-    (line) => line.acceptedQuantity !== null,
-  );
+  // acceptance is explicit. Combo acceptance is always explicit, and the
+  // database scales a Combo Order's discount the same way.
+  const scalesDiscount =
+    comboRows.length > 0 ||
+    standaloneRows.some((line) => line.acceptedQuantity !== null);
   const discountBasis =
     acceptedMerchandise < originalMerchandise
       ? acceptedMerchandise
       : originalMerchandise;
-  const acceptedDiscount = hasExplicitStandaloneQuantities
+  const acceptedDiscount = scalesDiscount
     ? originalMerchandise === 0n
       ? 0n
       : (BigInt(manualDiscountBdt) * discountBasis + originalMerchandise / 2n) /

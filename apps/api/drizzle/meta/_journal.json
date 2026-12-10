@@ -540,6 +540,13 @@
       "when": 1795605927068,
       "tag": "0076_order_line_accepted_quantity_protection",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796821197399,
+      "tag": "0077_combo_order_cod_rules",
+      "breakpoints": true
     }
   ]
 }
