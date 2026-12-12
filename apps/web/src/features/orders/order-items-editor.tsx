@@ -1,170 +1,131 @@
 "use client";
 
 import { useState } from "react";
-import {
-  MAX_CART_LINES,
-  MAX_CART_QUANTITY_PER_VARIANT,
-} from "@aaraj/contracts";
-import { X } from "lucide-react";
+import { MAX_CART_LINES } from "@aaraj/contracts";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { formatBdtPrice } from "@/lib/currency";
 import {
   isOrderCombo,
-  OrderItemPicker,
-  type OrderComboItem,
-  type OrderItem,
+  OrderItemCard,
+  type OrderItemDraft,
+  type OrderItems,
   type OrderVariantItem,
-} from "./order-item-picker";
+} from "./order-item-card";
+import { OrderProductSearch, type ProductChoice } from "./order-product-search";
 
-export type OrderItems = {
-  lines: OrderVariantItem[];
-  combos: OrderComboItem[];
-};
+const noItems: OrderItems = { lines: [], combos: [] };
 
 export function OrderItemsEditor({
-  heldQuantities,
-  items,
+  heldQuantities = {},
+  initialItems = noItems,
   onChange,
-  onEditingChange,
 }: {
   heldQuantities?: Record<string, number>;
-  items: OrderItems;
-  onChange: (items: OrderItems) => void;
-  onEditingChange?: (editing: boolean) => void;
+  initialItems?: OrderItems;
+  onChange: (items: OrderItems, complete: boolean) => void;
 }) {
-  const [editing, setEditingItem] = useState<OrderItem | null>(null);
+  const [drafts, setDrafts] = useState<OrderItemDraft[]>(() => [
+    ...initialItems.lines.map((value) => ({
+      key: value.variantId,
+      productId: value.productId,
+      productName: value.productName,
+      value,
+    })),
+    ...initialItems.combos.map((value) => ({
+      key: value.lineId,
+      productId: value.productId,
+      productName: value.productName,
+      value,
+    })),
+  ]);
+  const [adding, setAdding] = useState(false);
 
-  function setEditing(item: OrderItem | null) {
-    setEditingItem(item);
-    onEditingChange?.(item !== null);
+  function update(next: OrderItemDraft[]) {
+    setDrafts(next);
+    const values = next.flatMap(({ value }) => (value ? [value] : []));
+    onChange(
+      {
+        lines: values.filter(
+          (value): value is OrderVariantItem => !isOrderCombo(value),
+        ),
+        combos: values.filter(isOrderCombo),
+      },
+      values.length === next.length,
+    );
   }
 
-  function submit(item: OrderItem) {
-    onChange(replaceOrderItem(items, editing, item));
-    setEditing(null);
+  function replace(key: string, changes: Partial<OrderItemDraft>) {
+    update(
+      drafts.map((draft) =>
+        draft.key === key ? { ...draft, ...changes } : draft,
+      ),
+    );
   }
 
-  function remove(item: OrderItem) {
-    onChange(replaceOrderItem(items, item, null));
-    if (editing && itemKey(editing) === itemKey(item)) setEditing(null);
+  function add(product: ProductChoice) {
+    setAdding(false);
+    update([
+      ...drafts,
+      {
+        key: window.crypto.randomUUID(),
+        productId: product.id,
+        productName: product.name,
+        value: null,
+      },
+    ]);
   }
-
-  const orderItems: OrderItem[] = [...items.lines, ...items.combos];
 
   return (
-    <>
-      <OrderItemPicker
-        editing={editing}
-        heldQuantities={heldQuantities}
-        key={editing ? itemKey(editing) : "add"}
-        lineLimitReached={orderItems.length >= MAX_CART_LINES}
-        onCancelEdit={() => setEditing(null)}
-        onSubmit={submit}
-        variantQuantities={Object.fromEntries(
-          items.lines.map(({ variantId, quantity }) => [variantId, quantity]),
-        )}
-      />
-      {orderItems.length > 0 && (
-        <ul className="divide-y rounded-lg border border-border">
-          {orderItems.map((item) => {
-            const name = isOrderCombo(item)
-              ? `${item.productName} combo`
-              : `${item.productName} ${item.color} ${item.sizeLabel}`;
-            return (
-              <li
-                className="flex items-center justify-between gap-3 p-3"
-                key={itemKey(item)}
-              >
-                <div className="min-w-0 text-sm">
-                  <p className="font-medium">{item.productName}</p>
-                  <p className="text-muted-foreground">
-                    {isOrderCombo(item)
-                      ? `Combo · Qty ${item.quantity}`
-                      : `${item.color} · ${item.sizeLabel} · Qty ${item.quantity}`}
-                  </p>
-                  {isOrderCombo(item) && (
-                    <ul className="mt-1 list-disc pl-5 text-muted-foreground">
-                      {item.itemLabels.map((label, index) => (
-                        <li key={index}>{label}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="text-sm font-medium">
-                    {formatBdtPrice({
-                      amountBdt: item.unitPriceBdt * item.quantity,
-                    })}
-                  </span>
-                  <Button
-                    aria-label={`Edit ${name}`}
-                    onClick={() => setEditing(item)}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    Edit
-                  </Button>
-                  <Button
-                    aria-label={`Remove ${name}`}
-                    onClick={() => remove(item)}
-                    size="icon-sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <X aria-hidden="true" />
-                  </Button>
-                </div>
-              </li>
-            );
-          })}
+    <div className="grid min-w-0 gap-3">
+      {drafts.length > 0 && (
+        <ul className="grid min-w-0 gap-3">
+          {drafts.map((draft) => (
+            <OrderItemCard
+              draft={draft}
+              heldQuantities={heldQuantities}
+              initialItems={initialItems}
+              key={`${draft.key}:${draft.productId}`}
+              onChange={(value) => replace(draft.key, { value })}
+              onChangeProduct={(product, preferred) =>
+                replace(draft.key, {
+                  preferred,
+                  productId: product.id,
+                  productName: product.name,
+                  value: null,
+                })
+              }
+              onRemove={() =>
+                update(drafts.filter(({ key }) => key !== draft.key))
+              }
+              usedVariantIds={drafts.flatMap(({ key, value }) =>
+                key !== draft.key && value && !isOrderCombo(value)
+                  ? [value.variantId]
+                  : [],
+              )}
+            />
+          ))}
         </ul>
       )}
-    </>
+      {adding || drafts.length === 0 ? (
+        <OrderProductSearch
+          autoFocus={adding}
+          label="Add an item"
+          onCancel={adding ? () => setAdding(false) : undefined}
+          onChoose={add}
+        />
+      ) : (
+        <Button
+          className="justify-self-start"
+          disabled={drafts.length >= MAX_CART_LINES}
+          onClick={() => setAdding(true)}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
+          <Plus aria-hidden="true" />
+          Add item
+        </Button>
+      )}
+    </div>
   );
-}
-
-function itemKey(item: OrderItem): string {
-  return isOrderCombo(item) ? item.lineId : item.variantId;
-}
-
-function replaceOrderItem(
-  items: OrderItems,
-  previous: OrderItem | null,
-  next: OrderItem | null,
-): OrderItems {
-  const lines = [...items.lines];
-  const combos = [...items.combos];
-  const lineIndex =
-    previous && !isOrderCombo(previous)
-      ? lines.findIndex(({ variantId }) => variantId === previous.variantId)
-      : -1;
-  const comboIndex =
-    previous && isOrderCombo(previous)
-      ? combos.findIndex(({ lineId }) => lineId === previous.lineId)
-      : -1;
-  if (lineIndex >= 0) lines.splice(lineIndex, 1);
-  if (comboIndex >= 0) combos.splice(comboIndex, 1);
-  if (!next) return { lines, combos };
-
-  if (isOrderCombo(next)) {
-    combos.splice(comboIndex >= 0 ? comboIndex : combos.length, 0, next);
-    return { lines, combos };
-  }
-  const existingIndex = lines.findIndex(
-    ({ variantId }) => variantId === next.variantId,
-  );
-  const existing = lines[existingIndex];
-  if (existing) {
-    lines[existingIndex] = {
-      ...existing,
-      quantity: Math.min(
-        MAX_CART_QUANTITY_PER_VARIANT,
-        existing.quantity + next.quantity,
-      ),
-    };
-  } else {
-    lines.splice(lineIndex >= 0 ? lineIndex : lines.length, 0, next);
-  }
-  return { lines, combos };
 }

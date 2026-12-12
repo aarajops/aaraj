@@ -29,7 +29,8 @@ import {
   OrderRequestError,
   previewManualOrder,
 } from "./orders-client";
-import { OrderItemsEditor, type OrderItems } from "./order-items-editor";
+import type { OrderItems } from "./order-item-card";
+import { OrderItemsEditor } from "./order-items-editor";
 
 const manualVariantLineFormSchema =
   ManualOrderInputSchema.shape.lines.element.extend({
@@ -44,7 +45,6 @@ const manualComboLineFormSchema =
   ManualOrderInputSchema.shape.combos.element.extend({
     productName: z.string().min(1),
     unitPriceBdt: z.number().int().nonnegative(),
-    itemLabels: z.array(z.string()),
   });
 
 const manualOrderFormSchema = z.object({
@@ -118,6 +118,7 @@ export function ManualOrderForm() {
   );
   const [customerLoading, setCustomerLoading] = useState(false);
   const [customerError, setCustomerError] = useState(false);
+  const [itemsComplete, setItemsComplete] = useState(true);
   const [previewState, setPreviewState] = useState<PreviewState | null>(null);
   const [agreedRequestKey, setAgreedRequestKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -249,7 +250,8 @@ export function ManualOrderForm() {
     setAgreedRequestKey("");
   }
 
-  function changeItems(items: OrderItems) {
+  function changeItems(items: OrderItems, complete: boolean) {
+    setItemsComplete(complete);
     setValue("lines", items.lines, { shouldDirty: true, shouldValidate: true });
     setValue("combos", items.combos, {
       shouldDirty: true,
@@ -628,7 +630,7 @@ export function ManualOrderForm() {
             Prices and delivery are confirmed by the server in the next step.
           </p>
         </div>
-        <OrderItemsEditor items={{ lines, combos }} onChange={changeItems} />
+        <OrderItemsEditor onChange={changeItems} />
       </section>
 
       <section className="grid gap-4 rounded-xl border border-border bg-card p-4 sm:p-6">
@@ -641,7 +643,12 @@ export function ManualOrderForm() {
           </div>
           <Button
             disabled={
-              busy || !validInput || !hasItems || geographyError || !isValid
+              busy ||
+              !validInput ||
+              !hasItems ||
+              !itemsComplete ||
+              geographyError ||
+              !isValid
             }
             type="submit"
             variant="outline"
@@ -755,7 +762,12 @@ export function ManualOrderForm() {
             Complete recipient and delivery details to preview the total.
           </p>
         )}
-        {!hasItems && (
+        {!itemsComplete && (
+          <p className="text-sm text-muted-foreground">
+            Choose a size or color for every item.
+          </p>
+        )}
+        {itemsComplete && !hasItems && (
           <p className="text-sm text-muted-foreground">
             Add at least one catalog item before previewing the total.
           </p>

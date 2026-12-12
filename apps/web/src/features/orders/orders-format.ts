@@ -9,6 +9,20 @@ export type ComboBillableRow = {
   grossAmountBdt: number;
 };
 
+export function formatItemStyle(
+  productName: string,
+  color: string,
+  sizeLabel?: string,
+): string {
+  const nameHasColor = productName
+    .trim()
+    .toLocaleLowerCase()
+    .endsWith(color.trim().toLocaleLowerCase());
+  return [productName.trim(), nameHasColor ? null : color, sizeLabel]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 const POST_DISPATCH_STATUSES = new Set([
   "partially_delivered",
   "delivered",

@@ -32,7 +32,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatBdtPrice } from "@/lib/currency";
 import { formatDateTime } from "@/lib/date-time";
 import { cn } from "cn";
-import { OrderItemsEditor, type OrderItems } from "./order-items-editor";
+import type { OrderItems } from "./order-item-card";
+import { OrderItemsEditor } from "./order-items-editor";
 import { OrderStatusMenu } from "./order-status-menu";
 import {
   fetchManagedOrder,
@@ -46,6 +47,7 @@ import {
 } from "./order-status-badges";
 import { PathaoBookingPanel } from "./pathao-booking-panel";
 import {
+  formatItemStyle,
   getOrderAcceptedMerchandiseAmount,
   getAcceptedComboSelection,
   hasRecordedAcceptedQuantity,
@@ -98,7 +100,7 @@ function OrderDetailsSheetContent({
   const [cancelReason, setCancelReason] = useState("");
   const [cancelFormOpen, setCancelFormOpen] = useState(false);
   const [itemsDraft, setItemsDraft] = useState<OrderItems | null>(null);
-  const [itemPickerBusy, setItemPickerBusy] = useState(false);
+  const [itemsComplete, setItemsComplete] = useState(true);
   const [discountEditorOpen, setDiscountEditorOpen] = useState(false);
   const [discountAmountBdt, setDiscountAmountBdt] = useState("");
   const [discountReason, setDiscountReason] = useState("");
@@ -193,7 +195,6 @@ function OrderDetailsSheetContent({
 
   function closeItemsEditor() {
     setItemsDraft(null);
-    setItemPickerBusy(false);
     setOrderEditError(null);
   }
 
@@ -284,11 +285,16 @@ function OrderDetailsSheetContent({
       order.delivery.grossAmountBdt -
       order.manualDiscountBdt
     : 0;
-  const draftEmpty =
-    itemsDraft !== null &&
-    itemsDraft.lines.length + itemsDraft.combos.length === 0;
-  const draftBelowDiscount =
-    order !== null && draftMerchandiseBdt < order.manualDiscountBdt;
+  const draftProblem =
+    !order || !itemsDraft
+      ? null
+      : !itemsComplete
+        ? "Choose a size or color for every item."
+        : itemsDraft.lines.length + itemsDraft.combos.length === 0
+          ? "Add at least one item, or cancel the order instead."
+          : draftMerchandiseBdt < order.manualDiscountBdt
+            ? "These items cost less than the discount. Reduce the discount first."
+            : null;
   const discountPreviewBdt = Number(discountAmountBdt);
   const acceptedMerchandiseBdt = order
     ? getOrderAcceptedMerchandiseAmount(order)
@@ -320,7 +326,9 @@ function OrderDetailsSheetContent({
         ) : (
           <>
             <SheetTitle>
-              {order ? `Order ${order.reference}` : "Order details"}
+              {order
+                ? `${itemsDraft ? "Edit items · " : "Order "}${order.reference}`
+                : "Order details"}
             </SheetTitle>
             <SheetDescription>
               {order
@@ -346,7 +354,21 @@ function OrderDetailsSheetContent({
           </div>
         )}
 
-        {order && !loading && (
+        {order && itemsDraft && (
+          <section aria-label="Edit items" className="grid min-w-0 gap-4">
+            <OrderItemsEditor
+              heldQuantities={getOrderVariantQuantities(order)}
+              initialItems={getEditableOrderItems(order)}
+              onChange={(items, complete) => {
+                setOrderEditError(null);
+                setItemsDraft(items);
+                setItemsComplete(complete);
+              }}
+            />
+          </section>
+        )}
+
+        {order && !loading && !itemsDraft && (
           <div className="grid min-w-0 gap-5">
             <section aria-label="Order status" className="grid gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -363,10 +385,7 @@ function OrderDetailsSheetContent({
                   actions={availableStatusActions}
                   currentStatus={order.status}
                   disabled={
-                    statusPending ||
-                    orderEditPending ||
-                    itemsDraft !== null ||
-                    discountEditorOpen
+                    statusPending || orderEditPending || discountEditorOpen
                   }
                   onSelect={(action) => {
                     if (action === "cancelled") {
@@ -507,13 +526,13 @@ function OrderDetailsSheetContent({
                   )
                 </h3>
                 {order.canEditItems &&
-                  !itemsDraft &&
                   !discountEditorOpen &&
                   !cancelFormOpen && (
                     <Button
                       disabled={statusPending || orderEditPending}
                       onClick={() => {
                         setOrderEditError(null);
+                        setItemsComplete(true);
                         setItemsDraft(getEditableOrderItems(order));
                       }}
                       size="sm"
@@ -525,179 +544,116 @@ function OrderDetailsSheetContent({
                     </Button>
                   )}
               </div>
-              {!itemsDraft && (
-                <ul className="min-w-0 divide-y divide-border border-y border-border">
-                  {order.lines
-                    .filter((line) => line.comboGroupId === null)
-                    .map((line) => (
-                      <li
-                        className="grid gap-2 py-3 text-sm"
-                        key={line.variantId}
-                      >
-                        <div className="flex min-w-0 items-start justify-between gap-3">
-                          <span className="min-w-0">
-                            <span className="block font-medium">
-                              {line.productName}
-                            </span>
-                            <span className="text-muted-foreground">
-                              {line.color} · {line.sizeLabel} · Qty{" "}
-                              {line.quantity}
-                              {hasRecordedAcceptedQuantity(line)
-                                ? ` · accepted ${line.acceptedQuantity}`
-                                : ""}
-                            </span>
-                          </span>
-                          <span className="flex shrink-0 items-center gap-1">
-                            <span className="grid justify-items-end tabular-nums">
-                              <span>
-                                {formatBdtPrice({
-                                  amountBdt: getOrderLineAcceptedAmount(
-                                    order,
-                                    line,
-                                  ),
-                                })}
-                              </span>
-                              {line.compareAtPriceBdt !== null &&
-                                line.compareAtPriceBdt > line.unitPriceBdt &&
-                                getOrderLineAcceptedQuantity(order, line) >
-                                  0 && (
-                                  <del className="text-xs text-muted-foreground">
-                                    {formatBdtPrice({
-                                      amountBdt:
-                                        line.compareAtPriceBdt *
-                                        getOrderLineAcceptedQuantity(
-                                          order,
-                                          line,
-                                        ),
-                                    })}
-                                  </del>
-                                )}
-                            </span>
-                          </span>
-                        </div>
-                      </li>
-                    ))}
-                  {order.comboGroups.map((group) => (
-                    <li className="grid gap-2 py-3 text-sm" key={group.id}>
+              <ul className="min-w-0 divide-y divide-border border-t border-border">
+                {order.lines
+                  .filter((line) => line.comboGroupId === null)
+                  .map((line) => (
+                    <li
+                      className="grid gap-2 py-3 text-sm"
+                      key={line.variantId}
+                    >
                       <div className="flex min-w-0 items-start justify-between gap-3">
-                        <span>
+                        <span className="min-w-0">
                           <span className="block font-medium">
-                            {group.comboName}
+                            {line.productName}
                           </span>
                           <span className="text-muted-foreground">
-                            Sold as a complete set. · Qty {group.quantity}
+                            {line.color} · {line.sizeLabel} · Qty{" "}
+                            {line.quantity}
+                            {hasRecordedAcceptedQuantity(line)
+                              ? ` · accepted ${line.acceptedQuantity}`
+                              : ""}
                           </span>
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
-                          <span className="font-medium">
-                            {formatBdtPrice({
-                              amountBdt: getOrderComboBillableAmount(
-                                order,
-                                group,
-                              ),
-                            })}
+                          <span className="grid justify-items-end tabular-nums">
+                            <span>
+                              {formatBdtPrice({
+                                amountBdt: getOrderLineAcceptedAmount(
+                                  order,
+                                  line,
+                                ),
+                              })}
+                            </span>
+                            {line.compareAtPriceBdt !== null &&
+                              line.compareAtPriceBdt > line.unitPriceBdt &&
+                              getOrderLineAcceptedQuantity(order, line) > 0 && (
+                                <del className="text-xs text-muted-foreground">
+                                  {formatBdtPrice({
+                                    amountBdt:
+                                      line.compareAtPriceBdt *
+                                      getOrderLineAcceptedQuantity(order, line),
+                                  })}
+                                </del>
+                              )}
                           </span>
                         </span>
                       </div>
-                      <ul className="ml-4 list-disc text-muted-foreground">
-                        {group.selections.map((selection) => (
-                          <li
-                            key={
-                              selection.selectionIndex ?? selection.componentId
-                            }
-                          >
-                            {selection.productName} · {selection.color} ·{" "}
-                            {selection.sizeLabel}
-                          </li>
-                        ))}
-                      </ul>
+                    </li>
+                  ))}
+                {order.comboGroups.map((group) => (
+                  <li className="grid gap-2 py-3 text-sm" key={group.id}>
+                    <div className="flex min-w-0 items-start justify-between gap-3">
+                      <span>
+                        <span className="block font-medium">
+                          {group.comboName}
+                        </span>
+                        <span className="text-muted-foreground">
+                          Combo · Qty {group.quantity}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1">
+                        <span className="font-medium">
+                          {formatBdtPrice({
+                            amountBdt: getOrderComboBillableAmount(
+                              order,
+                              group,
+                            ),
+                          })}
+                        </span>
+                      </span>
+                    </div>
+                    <ul className="ml-4 list-disc text-muted-foreground">
+                      {group.selections.map((selection) => (
+                        <li
+                          key={
+                            selection.selectionIndex ?? selection.componentId
+                          }
+                        >
+                          {formatItemStyle(
+                            selection.productName,
+                            selection.color,
+                            selection.sizeLabel,
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                    {group.deliveryOutcome !== "pending" && (
                       <span className="text-xs text-muted-foreground">
                         Combo delivery:{" "}
                         {group.deliveryOutcome.replaceAll("_", " ")}
                       </span>
-                      {group.acceptedComponents.length > 0 && (
-                        <span className="text-xs text-muted-foreground">
-                          Received:{" "}
-                          {group.acceptedComponents
-                            .map((accepted) => {
-                              const selection = getAcceptedComboSelection(
-                                group,
-                                accepted,
-                              );
-                              return selection
-                                ? `${selection.productName} · ${selection.color} · ${selection.sizeLabel} × ${accepted.quantity}`
-                                : null;
-                            })
-                            .filter(Boolean)
-                            .join(", ")}
-                        </span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {itemsDraft && (
-                <div className="grid min-w-0 gap-4">
-                  <OrderItemsEditor
-                    heldQuantities={getOrderVariantQuantities(order)}
-                    items={itemsDraft}
-                    onChange={(items) => {
-                      setOrderEditError(null);
-                      setItemsDraft(withSavedPrices(order, items));
-                    }}
-                    onEditingChange={setItemPickerBusy}
-                  />
-                  <div className="flex items-baseline justify-between gap-3 text-sm">
-                    <span className="text-muted-foreground">New COD due</span>
-                    <span className="font-semibold">
-                      {formatBdtPrice({ amountBdt: draftTotalBdt })}
-                      {draftTotalBdt !== order.totalBdt && (
-                        <del className="ml-2 font-normal text-muted-foreground">
-                          {formatBdtPrice({ amountBdt: order.totalBdt })}
-                        </del>
-                      )}
-                    </span>
-                  </div>
-                  {draftEmpty && (
-                    <p className="text-sm text-destructive" role="alert">
-                      Add at least one item, or cancel the order instead.
-                    </p>
-                  )}
-                  {!draftEmpty && draftBelowDiscount && (
-                    <p className="text-sm text-destructive" role="alert">
-                      The items cost less than this order’s discount. Reduce the
-                      discount first.
-                    </p>
-                  )}
-                  {orderEditError && (
-                    <p className="text-sm text-destructive" role="alert">
-                      {orderEditError}
-                    </p>
-                  )}
-                  <div className="flex justify-end gap-2">
-                    <Button
-                      disabled={orderEditPending}
-                      onClick={closeItemsEditor}
-                      type="button"
-                      variant="outline"
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      disabled={
-                        orderEditPending ||
-                        itemPickerBusy ||
-                        draftEmpty ||
-                        draftBelowDiscount
-                      }
-                      onClick={() => void saveItems()}
-                      type="button"
-                    >
-                      {orderEditPending ? "Saving…" : "Save items"}
-                    </Button>
-                  </div>
-                </div>
-              )}
+                    )}
+                    {group.acceptedComponents.length > 0 && (
+                      <span className="text-xs text-muted-foreground">
+                        Received:{" "}
+                        {group.acceptedComponents
+                          .map((accepted) => {
+                            const selection = getAcceptedComboSelection(
+                              group,
+                              accepted,
+                            );
+                            return selection
+                              ? `${selection.productName} · ${selection.color} · ${selection.sizeLabel} × ${accepted.quantity}`
+                              : null;
+                          })
+                          .filter(Boolean)
+                          .join(", ")}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
             </section>
 
             <dl className="grid gap-2 border-t border-border pt-4 text-sm">
@@ -726,7 +682,7 @@ function OrderDetailsSheetContent({
               />
             </dl>
 
-            {order.canEditDiscount && !itemsDraft && (
+            {order.canEditDiscount && (
               <div className="grid gap-3">
                 {!discountEditorOpen && (
                   <div className="flex justify-end">
@@ -877,7 +833,68 @@ function OrderDetailsSheetContent({
         </SheetFooter>
       )}
 
-      {order && (
+      {order && itemsDraft && (
+        <SheetFooter className="gap-3 border-t border-border">
+          {(orderEditError ?? draftProblem) && (
+            <p
+              className={cn(
+                "text-sm",
+                orderEditError ? "text-destructive" : "text-muted-foreground",
+              )}
+              role={orderEditError ? "alert" : "status"}
+            >
+              {orderEditError ?? draftProblem}
+            </p>
+          )}
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="text-sm">
+              COD due
+              <span className="block text-xs text-muted-foreground">
+                Includes{" "}
+                {formatBdtPrice({ amountBdt: order.delivery.grossAmountBdt })}{" "}
+                delivery
+                {order.manualDiscountBdt > 0 &&
+                  ` and −${formatBdtPrice({ amountBdt: order.manualDiscountBdt })} discount`}
+              </span>
+            </span>
+            <span className="font-semibold tabular-nums">
+              {draftProblem ? (
+                "—"
+              ) : (
+                <>
+                  {draftTotalBdt !== order.totalBdt && (
+                    <del className="mr-2 text-sm font-normal text-muted-foreground">
+                      {formatBdtPrice({ amountBdt: order.totalBdt })}
+                    </del>
+                  )}
+                  {formatBdtPrice({ amountBdt: draftTotalBdt })}
+                </>
+              )}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              disabled={orderEditPending}
+              onClick={closeItemsEditor}
+              size="lg"
+              type="button"
+              variant="outline"
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={orderEditPending || draftProblem !== null}
+              onClick={() => void saveItems()}
+              size="lg"
+              type="button"
+            >
+              {orderEditPending ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        </SheetFooter>
+      )}
+
+      {order && !itemsDraft && (
         <SheetFooter className="border-t border-border">
           <Link
             className="inline-flex items-center justify-center gap-2 py-1 text-sm text-muted-foreground hover:text-foreground"
@@ -990,10 +1007,6 @@ function getEditableOrderItems(order: OrderManagementDetail): OrderItems {
       })),
       productName: group.comboName,
       unitPriceBdt: group.unitPriceBdt,
-      itemLabels: group.selections.map(
-        ({ productName, color, sizeLabel }) =>
-          `${productName} · ${color} · ${sizeLabel}`,
-      ),
     })),
   };
 }
@@ -1006,28 +1019,4 @@ function getOrderVariantQuantities(
     quantities[variantId] = (quantities[variantId] ?? 0) + quantity;
   }
   return quantities;
-}
-
-function withSavedPrices(
-  order: OrderManagementDetail,
-  items: OrderItems,
-): OrderItems {
-  return {
-    lines: items.lines.map((line) => ({
-      ...line,
-      unitPriceBdt:
-        order.lines.find(
-          ({ comboGroupId, variantId }) =>
-            comboGroupId === null && variantId === line.variantId,
-        )?.unitPriceBdt ?? line.unitPriceBdt,
-    })),
-    combos: items.combos.map((combo) => ({
-      ...combo,
-      unitPriceBdt:
-        order.comboGroups.find(
-          ({ id, productId }) =>
-            id === combo.lineId && productId === combo.productId,
-        )?.unitPriceBdt ?? combo.unitPriceBdt,
-    })),
-  };
 }
