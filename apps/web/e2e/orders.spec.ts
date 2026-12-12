@@ -1,4 +1,10 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type BrowserContext,
+  type Page,
+  type Route,
+} from "@playwright/test";
 import {
   BANGLADESH_GEOGRAPHY_SCHEMA_VERSION,
   DEFAULT_LIST_PAGE_SIZE,
@@ -7,6 +13,8 @@ import { chooseSelectOption } from "./select";
 
 const testDivisionId = "00000000-0000-4000-8000-000000000101";
 const testDistrictId = "00000000-0000-4000-8000-000000000102";
+const deliveredOrderId = "00000000-0000-4000-8000-000000009001";
+const otherDistrictId = "00000000-0000-4000-8000-000000000103";
 
 async function mockManualOrderGeography(page: Page) {
   await page.route("**/api/v1/geography", async (route) => {
@@ -30,6 +38,12 @@ async function mockManualOrderGeography(page: Page) {
             level: "district",
             parentId: testDivisionId,
             name: "Dhaka District",
+          },
+          {
+            id: otherDistrictId,
+            level: "district",
+            parentId: testDivisionId,
+            name: "Gazipur",
           },
         ],
       }),
@@ -322,14 +336,29 @@ test("manual order confirms the server total before creating a COD order", async
   ).toBeVisible();
   await expect(page.getByText("−৳200", { exact: true })).toBeVisible();
   await expect(page.getByText("৳2,920", { exact: true })).toBeVisible();
+  const createOrder = page.getByRole("button", {
+    name: "Create confirmed COD Order",
+  });
+  const advance = page.getByLabel("Advance paid (optional)");
+  await advance.fill("3000");
+  await expect(
+    page.getByText("Enter a whole BDT amount up to ৳2,920."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Full ৳2,920" }).click();
   await page
     .getByRole("checkbox", {
-      name: "The customer agreed to pay ৳2,920 by cash on delivery.",
+      name: "The customer agreed to this order and has nothing more to pay.",
     })
     .check();
+  await advance.fill("500");
+  await expect(createOrder).toBeDisabled();
+  await page.getByLabel("TrxID (optional)").fill("9A7BCDE123");
   await page
-    .getByRole("button", { name: "Create confirmed COD Order" })
-    .click();
+    .getByRole("checkbox", {
+      name: "The customer agreed to pay ৳2,420 by cash on delivery.",
+    })
+    .check();
+  await createOrder.click();
   await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}$`));
   expect(previewRequest).toMatchObject({
     customerId: null,
@@ -341,6 +370,7 @@ test("manual order confirms the server total before creating a COD order", async
     manualDiscountBdt: 200,
     customerAgreed: true,
     previewFingerprint: "a".repeat(64),
+    advance: { amountBdt: 500, method: "bkash", reference: "9A7BCDE123" },
   });
   expect(createIdempotencyKey).toMatch(/^[0-9a-f-]{36}$/i);
 });
@@ -708,8 +738,17 @@ async function openOrderItemsEditor(page: Page) {
       effectiveFrom: "2026-01-01",
       zone: "inside_dhaka",
       grossAmountBdt: 120,
+      waivedAmountBdt: null as number | null,
+    },
+    customerHistory: {
+      deliveredCount: 3,
+      returnedCount: 2,
+      cancelledCount: 0,
+      openOrders: [{ id: deliveredOrderId, reference: "ORD-026-00077" }],
     },
     totalBdt: 1700,
+    advancePaidBdt: 0,
+    amountPayableBdt: 1700,
     codAmountDueBdt: 1700,
     comboGroups: [
       {
@@ -750,9 +789,59 @@ async function openOrderItemsEditor(page: Page) {
     availableStatusActions: ["confirmed"],
     canEditItems: true,
     canEditDiscount: true,
+    canEditAddress: true,
+    restockableItems: [] as Array<Record<string, unknown>>,
+    restockedQuantity: 0,
+    canRecordAdvance: true,
+    refundableBdt: 0,
+    payments: [] as Array<Record<string, unknown>>,
     updatedAt: timestamp,
   };
   let saveRequest: unknown = null;
+  const paymentRequests: unknown[] = [];
+  const fulfillWithAdvance = async (route: Route, advancePaidBdt: number) => {
+    order.advancePaidBdt = advancePaidBdt;
+    order.refundableBdt = advancePaidBdt;
+    order.codAmountDueBdt = 1700 - advancePaidBdt;
+    order.canRecordAdvance = order.codAmountDueBdt > 0;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(order),
+    });
+  };
+  await page.route(
+    `**/api/v1/orders/manage/${sheetOrderId}/payments`,
+    async (route) => {
+      const input = route.request().postDataJSON() as {
+        amountBdt: number;
+        kind: string;
+        method: string;
+        reference: string | null;
+      };
+      paymentRequests.push(input);
+      order.payments.push({
+        id: `00000000-0000-4000-8000-00000000090${order.payments.length}`,
+        kind: input.kind,
+        amountBdt: input.amountBdt,
+        method: input.method,
+        reference: input.reference,
+        createdAt: timestamp,
+        canRemove: true,
+      });
+      await fulfillWithAdvance(route, order.advancePaidBdt + input.amountBdt);
+    },
+  );
+  await page.route(
+    `**/api/v1/orders/manage/${sheetOrderId}/payments/*`,
+    async (route) => {
+      const removed = order.payments.pop();
+      await fulfillWithAdvance(
+        route,
+        order.advancePaidBdt - Number(removed?.amountBdt),
+      );
+    },
+  );
   await page.route(`**/api/v1/orders/manage/${sheetOrderId}`, (route) =>
     route.fulfill({
       status: 200,
@@ -778,8 +867,324 @@ async function openOrderItemsEditor(page: Page) {
     .getByRole("button", { name: "ORD-026-00001", exact: true })
     .click();
   await page.getByRole("button", { name: "Edit items" }).click();
-  return { saveRequest: () => saveRequest, updatedAt: timestamp };
+  return {
+    order,
+    paymentRequests,
+    saveRequest: () => saveRequest,
+    updatedAt: timestamp,
+  };
 }
+
+test("order sheet takes a part advance, then the full payment, and removes a mistake", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await signInAsStaff(context, baseURL);
+  const { paymentRequests } = await openOrderItemsEditor(page);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  const sheet = page.getByRole("dialog");
+  const addAdvance = sheet.getByRole("button", { name: "Add advance" });
+
+  await addAdvance.click();
+  const form = sheet.getByRole("form", { name: "Add advance" });
+  const saveAdvance = form.getByRole("button", { name: "Save advance" });
+  await form.getByLabel("Advance amount").fill("1701");
+  await expect(saveAdvance).toBeDisabled();
+  await form.getByLabel("Advance amount").fill("500");
+  await expect(form.getByText("৳1,200")).toBeVisible();
+  await form.getByRole("combobox", { name: "Payment method" }).click();
+  await page.getByRole("option", { name: "Nagad" }).click();
+  await form.getByLabel("TrxID (optional)").fill("9A7BCDE123");
+  await saveAdvance.click();
+  await expect(sheet.getByText("Nagad · 9A7BCDE123")).toBeVisible();
+  await expect(sheet.getByText("−৳500")).toBeVisible();
+  await expect(sheet.getByText("৳1,200", { exact: true })).toBeVisible();
+
+  await addAdvance.click();
+  await form.getByRole("button", { name: "Full ৳1,200" }).click();
+  await saveAdvance.click();
+  await expect(sheet.getByText("৳0 · Paid in full")).toBeVisible();
+  await expect(addAdvance).toHaveCount(0);
+  expect(paymentRequests).toEqual([
+    {
+      kind: "advance",
+      amountBdt: 500,
+      method: "nagad",
+      reference: "9A7BCDE123",
+      expectedPaymentCount: 0,
+    },
+    {
+      kind: "advance",
+      amountBdt: 1200,
+      method: "bkash",
+      reference: null,
+      expectedPaymentCount: 1,
+    },
+  ]);
+
+  await sheet.getByRole("button", { name: "Remove ৳1,200 advance" }).click();
+  await expect(sheet.getByText("Paid in full")).toHaveCount(0);
+  await expect(addAdvance).toBeVisible();
+
+  await sheet.getByRole("button", { name: "Edit items" }).click();
+  await expect(sheet.getByText("−৳500 advance")).toBeVisible();
+});
+
+test("order sheet moves an order to another district with its delivery charge", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await signInAsStaff(context, baseURL);
+  await mockManualOrderGeography(page);
+  const { order } = await openOrderItemsEditor(page);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  let saved: unknown;
+  await page.route("**/api/v1/orders/manage/*/delivery-fee", (route) =>
+    route.fulfill({ json: { deliveryAmountBdt: 150 } }),
+  );
+  await page.route("**/api/v1/orders/manage/*/address", async (route) => {
+    const input = route.request().postDataJSON() as {
+      address: { phone: string; doorstepDetails: string };
+    };
+    saved = input;
+    order.address.phone = "+8801812345678";
+    order.address.districtId = otherDistrictId;
+    order.address.districtName = "Gazipur";
+    order.delivery.grossAmountBdt = 150;
+    order.totalBdt = order.amountPayableBdt = order.codAmountDueBdt = 1730;
+    await route.fulfill({ json: order });
+  });
+
+  const sheet = page.getByRole("dialog");
+  await sheet.getByRole("button", { name: "Edit address" }).click();
+  const form = sheet.getByRole("form", { name: "Edit customer and address" });
+  await expect(form.getByLabel("Bangladesh mobile number")).toHaveValue(
+    "01712345678",
+  );
+  await form.getByLabel("Bangladesh mobile number").fill("01812345678");
+  await chooseSelectOption(page, "District", "Gazipur");
+  await expect(form.getByText("৳1,730")).toBeVisible();
+  await form.getByRole("button", { name: "Save address" }).click();
+  await expect(sheet.getByText("+8801812345678")).toBeVisible();
+  await expect(sheet.getByText(/Gazipur/)).toBeVisible();
+  expect(saved).toEqual({
+    address: {
+      recipientName: "E2E Order Customer",
+      phone: "01812345678",
+      geographyVersion: expect.any(String),
+      divisionId: testDivisionId,
+      districtId: otherDistrictId,
+      doorstepDetails: "House 12, Road 5",
+    },
+    expectedDeliveryAmountBdt: 150,
+    expectedUpdatedAt: order.updatedAt,
+  });
+});
+
+test("order sheet warns about the customer's other orders and gives free delivery", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await signInAsStaff(context, baseURL);
+  const { order } = await openOrderItemsEditor(page);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByText(/3 delivered · 2 returned/)).toBeVisible();
+  await expect(
+    sheet.getByRole("link", { name: "ORD-026-00077" }),
+  ).toHaveAttribute("href", `/admin/orders/${deliveredOrderId}`);
+
+  const requests: unknown[] = [];
+  await page.route("**/api/v1/orders/manage/*/free-delivery", async (route) => {
+    const input = route.request().postDataJSON() as { freeDelivery: boolean };
+    requests.push(input.freeDelivery);
+    order.delivery.grossAmountBdt = input.freeDelivery ? 0 : 120;
+    order.delivery.waivedAmountBdt = input.freeDelivery ? 120 : null;
+    order.totalBdt =
+      order.amountPayableBdt =
+      order.codAmountDueBdt =
+        input.freeDelivery ? 1580 : 1700;
+    await route.fulfill({ json: order });
+  });
+  await sheet.getByRole("button", { name: "Free delivery" }).click();
+  await expect(sheet.getByText("৳1,580", { exact: true })).toBeVisible();
+  await sheet.getByRole("button", { name: "Charge ৳120 delivery" }).click();
+  await expect(sheet.getByText("৳1,700", { exact: true })).toBeVisible();
+  expect(requests).toEqual([true, false]);
+});
+
+test("delivered order shows its advance and takes a refund", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await signInAsStaff(context, baseURL);
+  await page.goto(`/admin/orders/${deliveredOrderId}/invoice`);
+  await expect(page.getByText("−৳500")).toBeVisible();
+  await expect(page.getByText("৳1,120")).toBeVisible();
+  await expect(
+    page.getByText("Payment method: Advance payment and Cash on Delivery"),
+  ).toBeVisible();
+
+  await page.goto(`/admin/orders/${deliveredOrderId}`);
+  await expect(page.getByText("৳500 advance paid")).toBeVisible();
+  let saved: unknown;
+  await page.route("**/api/v1/orders/manage/*/payments", async (route) => {
+    saved = route.request().postDataJSON();
+    const current = (await (
+      await page.request.get(`/api/v1/orders/manage/${deliveredOrderId}`)
+    ).json()) as { payments: object[] };
+    await route.fulfill({
+      json: {
+        ...current,
+        refundableBdt: 620,
+        exchangeableBdt: 620,
+        payments: [
+          ...current.payments,
+          {
+            id: "00000000-0000-4000-8000-000000009004",
+            kind: "return_refund",
+            amountBdt: 1000,
+            method: "bkash",
+            reference: null,
+            createdAt: "2026-10-04T12:00:00.000Z",
+            canRemove: true,
+          },
+        ],
+      },
+    });
+  });
+  await page.getByRole("button", { name: "Record refund" }).click();
+  await page.getByLabel("Refund amount").fill("1000");
+  await page.getByRole("button", { name: "Save refund" }).click();
+  await expect(page.getByText("Refund · bKash")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Remove ৳1,000 refund" }),
+  ).toBeVisible();
+  expect(saved).toEqual({
+    kind: "refund",
+    amountBdt: 1000,
+    method: "bkash",
+    reference: null,
+    expectedPaymentCount: 1,
+  });
+});
+
+test("exchange starts from the delivered order and charges only the difference", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await signInAsStaff(context, baseURL);
+  await mockManualOrderGeography(page);
+  await mockManualComboProduct(page, "mix_sizes_and_colors", [
+    [manualCombo.hoodieM, "M"],
+  ]);
+  let preview: Record<string, unknown> | null = null;
+  let created: unknown;
+  await page.route("**/api/v1/orders/manage/manual/preview", async (route) => {
+    preview = route.request().postDataJSON() as Record<string, unknown>;
+    await route.fulfill({
+      json: {
+        lines: [],
+        comboGroups: [],
+        merchandiseGrossBdt: 1800,
+        manualDiscountBdt: 0,
+        deliveryAmountBdt: 0,
+        totalBdt: 1800,
+        fingerprint: "b".repeat(64),
+      },
+    });
+  });
+  await page.route("**/api/v1/orders/manage/manual", async (route) => {
+    created = route.request().postDataJSON();
+    await route.fulfill({
+      status: 422,
+      json: {
+        statusCode: 422,
+        message: "Stop here",
+        errorCode: "ORDER_REFUND_EXCEEDS_PAID",
+      },
+    });
+  });
+  await page.goto(`/admin/orders/${deliveredOrderId}`);
+  await page.getByRole("link", { name: "Exchange" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Exchange for ORD-026-09001" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Recipient name")).toHaveValue(
+    "E2E Delivered Customer",
+  );
+  await page.getByRole("searchbox", { name: "Add an item" }).fill("Manual E2E");
+  await page.getByRole("button", { name: "Manual E2E Combo" }).click();
+  await chooseSelectOption(page, "Item 1", "Jacket · Black · M");
+  await chooseSelectOption(page, "Item 2", "Hoodie · Grey · M");
+  await page.getByRole("checkbox", { name: "Free delivery" }).check();
+  await page.getByRole("button", { name: "Preview current total" }).click();
+  await page.getByLabel("Value of the returned item").fill("1500");
+  await page
+    .getByRole("checkbox", {
+      name: "The customer agreed to pay ৳300 by cash on delivery.",
+    })
+    .check();
+  await page
+    .getByRole("button", { name: "Create confirmed COD Order" })
+    .click();
+  await expect(page.getByText("Stop here")).toBeVisible();
+  expect(preview).toMatchObject({ freeDelivery: true });
+  expect(created).toMatchObject({
+    advance: null,
+    exchange: { orderId: deliveredOrderId, creditBdt: 1500 },
+  });
+});
+
+test("order sheet puts returned items back in stock", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await signInAsStaff(context, baseURL);
+  const { order } = await openOrderItemsEditor(page);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  const [first, second] = order.lines;
+  const item = (line: typeof first, returnedQuantity: number) => ({
+    variantId: line!.variantId,
+    productName: line!.productName,
+    color: line!.color,
+    sizeLabel: line!.sizeLabel,
+    quantity: 1,
+    returnedQuantity,
+  });
+  order.restockableItems = [item(first, 1), item(second, 1)];
+  let saved: unknown;
+  await page.route("**/api/v1/orders/manage/*/restock", async (route) => {
+    saved = route.request().postDataJSON();
+    order.restockableItems = [item(second, 1)];
+    order.restockedQuantity = 1;
+    await route.fulfill({ json: order });
+  });
+  const sheet = page.getByRole("dialog");
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await page
+    .getByRole("table", { name: "Orders" })
+    .getByRole("button", { name: "ORD-026-00001", exact: true })
+    .click();
+
+  await sheet.getByRole("button", { name: "Put back in stock" }).click();
+  await expect(
+    sheet.getByRole("button", { name: "Add 2 to stock" }),
+  ).toBeVisible();
+  await sheet.getByRole("button", { name: /^Fewer Jacket/ }).click();
+  await sheet.getByRole("button", { name: "Add 1 to stock" }).click();
+  await expect(sheet.getByText("1 put back in stock")).toBeVisible();
+  expect(saved).toEqual({
+    items: [{ variantId: first!.variantId, quantity: 1 }],
+    expectedRestockedQuantity: 0,
+  });
+});
 
 test("order sheet switches a fixed combo, changes quantity, and adds an item", async ({
   page,

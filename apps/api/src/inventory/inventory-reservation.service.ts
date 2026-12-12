@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   BadRequestException,
   ConflictException,
@@ -14,6 +14,7 @@ import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { AuditService } from "../platform/audit/audit.service.js";
 import type { AuditTransaction } from "../platform/audit/audit.types.js";
 import { DatabaseService } from "../platform/database/database.service.js";
+import { getCurrentRequestId } from "../platform/request-context.js";
 import {
   CATALOG_CART_PORT,
   type CatalogCartPort,
@@ -21,6 +22,7 @@ import {
 import {
   inventoryReservationCommand,
   inventoryStockBalance,
+  inventoryStockMovement,
   inventoryStockReservation,
   inventoryStockReservationLine,
 } from "./inventory-schema.js";
@@ -34,6 +36,7 @@ import type {
   InventoryReservationTransitionCommand,
   InventoryReservationPort,
   InventoryReservationLine,
+  InventoryRestockCommand,
 } from "./inventory-reservation.port.js";
 
 type ReservationCommandRow = Pick<
@@ -571,6 +574,37 @@ export class InventoryReservationService implements InventoryReservationPort {
       subjectId: reservationId,
       metadata: { lines },
     });
+  }
+
+  async restockWithinTransaction(
+    transaction: AuditTransaction,
+    { actorId, reason, lines }: InventoryRestockCommand,
+  ): Promise<void> {
+    await lockStockBalances(transaction, lines);
+    for (const line of lines) {
+      const [balance] = await transaction
+        .update(inventoryStockBalance)
+        .set({
+          quantityOnHand: sql`${inventoryStockBalance.quantityOnHand} + ${line.quantity}::integer`,
+          updatedAt: sql`clock_timestamp()`,
+        })
+        .where(eq(inventoryStockBalance.variantId, line.variantId))
+        .returning({
+          quantityOnHand: inventoryStockBalance.quantityOnHand,
+          updatedAt: inventoryStockBalance.updatedAt,
+        });
+      if (!balance) throw new Error("Returned item has no stock balance.");
+      await transaction.insert(inventoryStockMovement).values({
+        variantId: line.variantId,
+        quantityDelta: line.quantity,
+        quantityAfter: balance.quantityOnHand,
+        reason,
+        actorId,
+        commandId: randomUUID(),
+        requestId: getCurrentRequestId(),
+        createdAt: balance.updatedAt,
+      });
+    }
   }
 
   private async replayInTransaction(

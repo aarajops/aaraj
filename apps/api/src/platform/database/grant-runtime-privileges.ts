@@ -63,6 +63,8 @@ const runtimeTableGrants = [
   ["orders", "order_header", ["SELECT", "INSERT", "UPDATE"]],
   ["orders", "order_line", ["SELECT", "INSERT", "DELETE"]],
   ["orders", "combo_group", ["SELECT", "INSERT", "UPDATE", "DELETE"]],
+  ["orders", "order_payment", ["SELECT", "INSERT", "DELETE"]],
+  ["orders", "order_restock", ["SELECT", "INSERT"]],
   ["orders", "idempotency", ["SELECT", "INSERT"]],
   ["orders", "order_reference_counter", ["SELECT", "INSERT", "UPDATE"]],
   ["orders", "pathao_booking_claim", ["SELECT", "INSERT", "UPDATE", "DELETE"]],

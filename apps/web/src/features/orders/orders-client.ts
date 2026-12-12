@@ -13,6 +13,12 @@ import {
   OrderItemsUpdateInputSchema,
   OrderManualDiscountUpdateInputSchema,
   OrderManagementDetailSchema,
+  OrderAddressUpdateInputSchema,
+  OrderDeliveryFeeInputSchema,
+  OrderDeliveryFeeSchema,
+  OrderFreeDeliveryInputSchema,
+  OrderPaymentInputSchema,
+  OrderRestockInputSchema,
   OrderSchema,
   OrderStatusUpdateInputSchema,
   ManualOrderCreateInputSchema,
@@ -30,6 +36,12 @@ import {
   type OrderManualDiscountUpdateInput,
   type Order,
   type OrderManagementDetail,
+  type OrderAddressUpdateInput,
+  type OrderDeliveryFee,
+  type OrderDeliveryFeeInput,
+  type OrderFreeDeliveryInput,
+  type OrderPaymentInput,
+  type OrderRestockInput,
   type OrderStatusUpdateInput,
   type CheckoutDraftSave,
   type ManualOrderCreateInput,
@@ -217,6 +229,109 @@ export async function updateOrderManualDiscount(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(validatedInput),
     },
+  );
+  return readResponse(response, OrderManagementDetailSchema);
+}
+
+export async function fetchOrderDeliveryFee(
+  orderId: string,
+  input: OrderDeliveryFeeInput,
+  signal: AbortSignal,
+): Promise<OrderDeliveryFee> {
+  const validatedInput = OrderDeliveryFeeInputSchema.parse(input);
+  const response = await fetch(
+    `${API_V1_BASE_PATH}/orders/manage/${encodeURIComponent(orderId)}/delivery-fee`,
+    {
+      method: "POST",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(validatedInput),
+      signal,
+    },
+  );
+  return readResponse(response, OrderDeliveryFeeSchema);
+}
+
+export async function updateOrderAddress(
+  orderId: string,
+  input: OrderAddressUpdateInput,
+): Promise<OrderManagementDetail> {
+  const validatedInput = OrderAddressUpdateInputSchema.parse(input);
+  const response = await fetch(
+    `${API_V1_BASE_PATH}/orders/manage/${encodeURIComponent(orderId)}/address`,
+    {
+      method: "PUT",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(validatedInput),
+    },
+  );
+  return readResponse(response, OrderManagementDetailSchema);
+}
+
+export async function updateOrderFreeDelivery(
+  orderId: string,
+  input: OrderFreeDeliveryInput,
+): Promise<OrderManagementDetail> {
+  const validatedInput = OrderFreeDeliveryInputSchema.parse(input);
+  const response = await fetch(
+    `${API_V1_BASE_PATH}/orders/manage/${encodeURIComponent(orderId)}/free-delivery`,
+    {
+      method: "PATCH",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(validatedInput),
+    },
+  );
+  return readResponse(response, OrderManagementDetailSchema);
+}
+
+export async function restockOrderItems(
+  orderId: string,
+  input: OrderRestockInput,
+): Promise<OrderManagementDetail> {
+  const validatedInput = OrderRestockInputSchema.parse(input);
+  const response = await fetch(
+    `${API_V1_BASE_PATH}/orders/manage/${encodeURIComponent(orderId)}/restock`,
+    {
+      method: "POST",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(validatedInput),
+    },
+  );
+  return readResponse(response, OrderManagementDetailSchema);
+}
+
+export async function recordOrderPayment(
+  orderId: string,
+  input: OrderPaymentInput,
+): Promise<OrderManagementDetail> {
+  const validatedInput = OrderPaymentInputSchema.parse(input);
+  const response = await fetch(
+    `${API_V1_BASE_PATH}/orders/manage/${encodeURIComponent(orderId)}/payments`,
+    {
+      method: "POST",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(validatedInput),
+    },
+  );
+  return readResponse(response, OrderManagementDetailSchema);
+}
+
+export async function removeOrderPayment(
+  orderId: string,
+  paymentId: string,
+): Promise<OrderManagementDetail> {
+  const response = await fetch(
+    `${API_V1_BASE_PATH}/orders/manage/${encodeURIComponent(orderId)}/payments/${encodeURIComponent(paymentId)}`,
+    { method: "DELETE", cache: "no-store", credentials: "same-origin" },
   );
   return readResponse(response, OrderManagementDetailSchema);
 }

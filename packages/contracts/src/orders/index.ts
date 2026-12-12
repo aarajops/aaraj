@@ -9,6 +9,13 @@ import {
 } from "../common/pagination.js";
 import { OrderReferenceSchema } from "./order-reference.js";
 import { CheckoutAddressInputSchema } from "./checkout-address.js";
+import { OrderPaymentSchema } from "./order-payment.js";
+export * from "./order-payment.js";
+import {
+  OrderCustomerHistorySchema,
+  OrderRestockableItemSchema,
+} from "./order-edits.js";
+export * from "./order-edits.js";
 export {
   ManualOrderCreateInputSchema,
   ManualOrderInputSchema,
@@ -331,10 +338,29 @@ export const OrderSchema = z.strictObject({
     tariffVersion: z.string().min(1).max(80),
     effectiveFrom: z.iso.date(),
     zone: DeliveryZoneSchema.nullable().default(null),
-    grossAmountBdt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    grossAmountBdt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    waivedAmountBdt: z
+      .number()
+      .int()
+      .positive()
+      .max(Number.MAX_SAFE_INTEGER)
+      .nullable()
+      .default(null),
   }),
   totalBdt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   codAmountDueBdt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  advancePaidBdt: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(Number.MAX_SAFE_INTEGER)
+    .default(0),
+  amountPayableBdt: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(Number.MAX_SAFE_INTEGER)
+    .default(0),
   comboGroups: z.array(OrderComboGroupSchema).max(MAX_ORDER_LINES).default([]),
   cancellationReason: z.literal("staff_cancelled").nullable(),
   cancelledAt: z.iso.datetime().nullable(),
@@ -348,6 +374,14 @@ export const OrderManagementDetailSchema = OrderSchema.extend({
   availableStatusActions: z.array(OrderStatusActionSchema),
   canEditItems: z.boolean().default(false),
   canEditDiscount: z.boolean().default(false),
+  canEditAddress: z.boolean().default(false),
+  canRecordAdvance: z.boolean().default(false),
+  refundableBdt: z.number().int().nonnegative().default(0),
+  exchangeableBdt: z.number().int().nonnegative().default(0),
+  customerHistory: OrderCustomerHistorySchema.nullable().default(null),
+  payments: z.array(OrderPaymentSchema).default([]),
+  restockableItems: z.array(OrderRestockableItemSchema).default([]),
+  restockedQuantity: z.number().int().nonnegative().default(0),
   updatedAt: z.iso.datetime().nullable().default(null),
 });
 export type OrderManagementDetail = z.infer<typeof OrderManagementDetailSchema>;
@@ -388,6 +422,7 @@ export const OrderManagementListSchema = z.strictObject({
         .int()
         .min(0)
         .max(Number.MAX_SAFE_INTEGER),
+      customerOpenOrderCount: z.number().int().nonnegative().default(0),
       deliveryZone: DeliveryZoneSchema.nullable(),
       items: z
         .array(
@@ -417,6 +452,12 @@ export const OrderManagementListSchema = z.strictObject({
       ]),
       collectionStatus: z.enum(["uncollected", "collected", "discrepancy"]),
       deliveryProvider: z.enum(["manual", "pathao"]).nullable(),
+      advancePaidBdt: z
+        .number()
+        .int()
+        .nonnegative()
+        .max(Number.MAX_SAFE_INTEGER)
+        .default(0),
       codAmountDueBdt: z
         .number()
         .int()

@@ -14,8 +14,10 @@ import {
   hasRecordedAcceptedQuantity,
   getOrderAcceptedMerchandiseAmount,
   getOrderComboBillableAmount,
+  formatOrderPaymentMethod,
   getOrderDeliveryAmount,
   getOrderDiscountForAcceptedMerchandise,
+  isOrderPaidInFull,
   getOrderLineAcceptedAmount,
   getOrderLineAcceptedQuantity,
   humanizePathaoStatus,
@@ -231,7 +233,10 @@ export function CustomerOrderDetails({ orderId }: { orderId: string }) {
                 Payment
               </h2>
               <dl className="mt-3 grid gap-2 text-sm">
-                <DataRow label="Payment method" value="Cash on Delivery" />
+                <DataRow
+                  label="Payment method"
+                  value={formatOrderPaymentMethod(order)}
+                />
                 {acceptedDiscountBdt > 0 && (
                   <DataRow
                     label="Order discount"
@@ -244,6 +249,12 @@ export function CustomerOrderDetails({ orderId }: { orderId: string }) {
                     amountBdt: getOrderDeliveryAmount(order),
                   })}
                 />
+                {order.advancePaidBdt > 0 && (
+                  <DataRow
+                    label="Advance paid"
+                    value={`−${formatBdtPrice({ amountBdt: order.advancePaidBdt })}`}
+                  />
+                )}
               </dl>
               <div className="mt-3 flex items-start justify-between gap-4 border-t border-border pt-3">
                 <div>
@@ -501,9 +512,20 @@ function getSettlementSummary(order: Order) {
     };
   }
 
+  if (isOrderPaidInFull(order)) {
+    return {
+      label: "Paid in full",
+      detail: "Nothing is due on delivery",
+      amount: formatBdtPrice({ amountBdt: 0 }),
+    };
+  }
+
   return {
     label: "Total due on delivery",
-    detail: "Uncollected; no payment was taken at checkout",
+    detail:
+      order.advancePaidBdt > 0
+        ? "Balance after your advance payment"
+        : "Uncollected; no payment was taken at checkout",
     amount: formatBdtPrice({ amountBdt: order.codAmountDueBdt }),
   };
 }

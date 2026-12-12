@@ -4,7 +4,9 @@ import {
   AdminPageHeader,
   adminPageLinkClassName,
 } from "@/components/admin/admin-page-header";
+import { OrderIdSchema } from "@aaraj/contracts";
 import { ManualOrderForm } from "@/features/orders/manual-order-form";
+import { getManagedOrder } from "@/features/orders/orders-queries";
 import {
   getInitialAccess,
   getInitialSession,
@@ -15,23 +17,45 @@ export const metadata: Metadata = {
   description: "Create a confirmed COD Order from the admin panel.",
 };
 
-export default async function AdminCreateOrderPage() {
-  const [session, access] = await Promise.all([
+export default async function AdminCreateOrderPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ exchange?: string | string[] }>;
+}) {
+  const [session, access, { exchange }] = await Promise.all([
     getInitialSession(),
     getInitialAccess(),
+    searchParams,
   ]);
   const canManageOrders =
     access?.permissions.includes("orders.manage") ?? false;
-  const title = canManageOrders
-    ? null
-    : session
-      ? "Order management access required"
-      : "Sign in to continue";
+  const exchangeId = OrderIdSchema.safeParse(exchange);
+  const exchangeResult =
+    canManageOrders && exchangeId.success
+      ? await getManagedOrder(exchangeId.data)
+      : null;
+  const exchangeFrom =
+    exchangeResult && "value" in exchangeResult ? exchangeResult.value : null;
+  const exchangeUnavailable =
+    canManageOrders &&
+    exchange !== undefined &&
+    (exchangeFrom?.exchangeableBdt ?? 0) === 0;
+  const title = exchangeUnavailable
+    ? "This order cannot be exchanged"
+    : canManageOrders
+      ? null
+      : session
+        ? "Order management access required"
+        : "Sign in to continue";
 
   return (
     <div>
       <AdminPageHeader
-        title="Create Order"
+        title={
+          exchangeFrom
+            ? `Exchange for ${exchangeFrom.reference}`
+            : "Create Order"
+        }
         description="Create a confirmed cash on delivery Order for a customer or guest. Current catalog prices and delivery charges are checked before confirmation."
         backLink={
           <Link className={adminPageLinkClassName} href="/admin/orders">
@@ -48,12 +72,14 @@ export default async function AdminCreateOrderPage() {
           <p className="mt-2 text-sm text-muted-foreground">
             {!session
               ? "Sign in with an Aaraj staff account to create Orders."
-              : "Your account cannot create customer Orders."}
+              : exchangeUnavailable
+                ? "Only a delivered order with a paid amount left can be exchanged."
+                : "Your account cannot create customer Orders."}
           </p>
         </section>
       ) : (
         <div className="mt-6">
-          <ManualOrderForm />
+          <ManualOrderForm exchangeFrom={exchangeFrom} />
         </div>
       )}
     </div>

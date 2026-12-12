@@ -135,16 +135,26 @@ export function OrdersManager({
         meta: { align: "center" },
         cell: ({ row }) => {
           const completedOrderCount = row.original.customerCompletedOrderCount;
+          const openOrderCount = row.original.customerOpenOrderCount;
 
-          return completedOrderCount > 0 ? (
-            <Badge
-              className="border-primary/20 bg-primary/10 text-primary"
-              variant="secondary"
-            >
-              {completedOrderCount}
-            </Badge>
-          ) : (
-            <span className="text-muted-foreground">0</span>
+          return (
+            <span className="grid justify-items-center gap-1">
+              {completedOrderCount > 0 ? (
+                <Badge
+                  className="border-primary/20 bg-primary/10 text-primary"
+                  variant="secondary"
+                >
+                  {completedOrderCount}
+                </Badge>
+              ) : (
+                <span className="text-muted-foreground">0</span>
+              )}
+              {openOrderCount > 1 && (
+                <span className="text-xs text-amber-800 dark:text-amber-200">
+                  {openOrderCount} open orders
+                </span>
+              )}
+            </span>
           );
         },
       }),
@@ -212,8 +222,17 @@ export function OrdersManager({
           align: "right",
           numeric: true,
         },
-        cell: ({ row }) =>
-          formatBdtPrice({ amountBdt: row.original.codAmountDueBdt }),
+        cell: ({ row }) => (
+          <span className="grid justify-items-end">
+            {formatBdtPrice({ amountBdt: row.original.codAmountDueBdt })}
+            {row.original.advancePaidBdt > 0 && (
+              <span className="text-xs text-muted-foreground">
+                {formatBdtPrice({ amountBdt: row.original.advancePaidBdt })}{" "}
+                advance
+              </span>
+            )}
+          </span>
+        ),
       }),
     ]);
   }, [initialPage.pathaoSummaryAvailable]);

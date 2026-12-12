@@ -11,6 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { OrderPayment } from "@aaraj/contracts";
 import type { OrderAddressSnapshotEnvelope } from "./order-address-crypto.js";
 import { user } from "../auth/auth-schema.js";
 import { quoteSnapshot } from "../quote/quote-schema.js";
@@ -153,6 +154,9 @@ export const customerOrder = ordersSchema.table(
     }).notNull(),
     totalBdt: bigint("total_bdt", { mode: "number" }).notNull(),
     codAmountDueBdt: bigint("cod_amount_due_bdt", { mode: "number" }).notNull(),
+    advancePaidBdt: bigint("advance_paid_bdt", { mode: "number" })
+      .notNull()
+      .default(0),
     deliverySnapshot: jsonb("delivery_snapshot").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -224,10 +228,14 @@ export const customerOrder = ordersSchema.table(
       "order_collection_amount_status_check",
       sql`(${table.collectionStatus} = 'collected' and ${table.collectedAmountBdt} is not null and ${table.collectedAmountBdt} = ${table.codAmountDueBdt}) or (${table.collectionStatus} = 'discrepancy' and ${table.collectedAmountBdt} is not null and ${table.collectedAmountBdt} <> ${table.codAmountDueBdt}) or ${table.collectionStatus} = 'uncollected'`,
     ),
+    check(
+      "order_advance_paid_check",
+      sql`${table.advancePaidBdt} between 0 and 9007199254740991`,
+    ),
     check("order_cod_method_check", sql`${table.paymentMethod} = 'cod'`),
     check(
       "order_amount_check",
-      sql`${table.merchandiseGrossBdt} between 0 and 9007199254740991 and ${table.manualDiscountBdt} between 0 and ${table.merchandiseGrossBdt} and ${table.deliveryAmountBdt} between 1 and 9007199254740991 and ${table.totalBdt} between 1 and 9007199254740991 and ${table.codAmountDueBdt} between 0 and 9007199254740991 and ${table.totalBdt} = ${table.merchandiseGrossBdt} + ${table.deliveryAmountBdt} - ${table.manualDiscountBdt}`,
+      sql`${table.merchandiseGrossBdt} between 0 and 9007199254740991 and ${table.manualDiscountBdt} between 0 and ${table.merchandiseGrossBdt} and ${table.deliveryAmountBdt} between 0 and 9007199254740991 and ${table.totalBdt} between 1 and 9007199254740991 and ${table.codAmountDueBdt} between 0 and 9007199254740991 and ${table.totalBdt} = ${table.merchandiseGrossBdt} + ${table.deliveryAmountBdt} - ${table.manualDiscountBdt}`,
     ),
     check(
       "order_snapshot_object_check",
@@ -241,6 +249,72 @@ export const customerOrder = ordersSchema.table(
       "order_address_search_tokens_check",
       sql`cardinality(${table.addressSearchTokens}) > 0`,
     ),
+  ],
+);
+
+export const orderPayment = ordersSchema.table(
+  "order_payment",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => customerOrder.id, { onDelete: "restrict" }),
+    kind: text("kind").$type<OrderPayment["kind"]>().notNull(),
+    amountBdt: bigint("amount_bdt", { mode: "number" }).notNull(),
+    method: text("method").$type<OrderPayment["method"]>().notNull(),
+    reference: text("reference"),
+    recordedBy: text("recorded_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("order_payment_order_idx").on(table.orderId, table.createdAt),
+    uniqueIndex("order_payment_transaction_uidx")
+      .on(table.method, sql`upper(${table.reference})`)
+      .where(
+        sql`${table.kind} = 'advance' and ${table.method} <> 'exchange' and length(${table.reference}) >= 8`,
+      ),
+    check(
+      "order_payment_kind_check",
+      sql`${table.kind} in ('advance', 'refund', 'return_refund')`,
+    ),
+    check(
+      "order_payment_amount_check",
+      sql`${table.amountBdt} between 1 and 9007199254740991`,
+    ),
+    check(
+      "order_payment_method_check",
+      sql`${table.method} in ('bkash', 'nagad', 'rocket', 'bank', 'cash', 'other', 'exchange')`,
+    ),
+    check(
+      "order_payment_reference_check",
+      sql`${table.reference} is null or (${table.reference} = btrim(${table.reference}) and length(${table.reference}) between 1 and 64)`,
+    ),
+  ],
+);
+
+export const orderRestock = ordersSchema.table(
+  "order_restock",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orderId: uuid("order_id")
+      .notNull()
+      .references(() => customerOrder.id, { onDelete: "restrict" }),
+    variantId: uuid("variant_id").notNull(),
+    quantity: integer("quantity").notNull(),
+    recordedBy: text("recorded_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("order_restock_order_idx").on(table.orderId, table.variantId),
+    check("order_restock_quantity_check", sql`${table.quantity} > 0`),
   ],
 );
 

@@ -4622,11 +4622,11 @@ describe("COD Orders and checkout", () => {
       timezone: "Asia/Dhaka",
       summary: {
         ordersPlaced: expect.any(Number),
-        currentCodValueBdt: expect.any(Number),
+        orderValueBdt: expect.any(Number),
       },
     });
     expect(response.body.summary.ordersPlaced).toBeGreaterThan(0);
-    expect(response.body.summary.currentCodValueBdt).toBeGreaterThanOrEqual(
+    expect(response.body.summary.orderValueBdt).toBeGreaterThanOrEqual(
       savedOrder.codAmountDueBdt,
     );
     expect(response.body.daily).toHaveLength(7);
@@ -4929,6 +4929,743 @@ describe("COD Orders and checkout", () => {
       actorType: "user",
       actorId: staff.id,
       metadata: { commandId, reservationId: fixture.reservationId },
+    });
+  });
+
+  function recordPayment(
+    order: { id: string; payments: unknown[] },
+    payment: {
+      kind?: "advance" | "refund";
+      amountBdt: number;
+      method?: string;
+      reference?: string | null;
+    },
+  ) {
+    return request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/orders/manage/${order.id}/payments`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({
+        kind: "advance",
+        method: "bkash",
+        reference: null,
+        expectedPaymentCount: order.payments.length,
+        ...payment,
+      });
+  }
+
+  function removePayment(orderId: string, paymentId: string) {
+    return request(app.getHttpServer())
+      .delete(
+        `${API_V1_BASE_PATH}/orders/manage/${orderId}/payments/${paymentId}`,
+      )
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie);
+  }
+
+  it("takes a part advance off the COD and has Pathao collect only the balance", async () => {
+    const fixture = await createGuestOrder(4);
+    const reference = `TRX${randomUUID().slice(0, 8)}`;
+    const before = await managedOrder(fixture.id);
+    expect(before).toMatchObject({
+      advancePaidBdt: 0,
+      amountPayableBdt: before.totalBdt,
+      canRecordAdvance: true,
+      payments: [],
+    });
+
+    const tooMuch = await recordPayment(before, {
+      amountBdt: before.totalBdt + 1,
+    }).expect(422);
+    expect(tooMuch.body.errorCode).toBe("ORDER_ADVANCE_EXCEEDS_DUE");
+    const paid = await recordPayment(before, {
+      amountBdt: 100,
+      reference,
+    }).expect(201);
+    expect(paid.body).toMatchObject({
+      totalBdt: before.totalBdt,
+      advancePaidBdt: 100,
+      codAmountDueBdt: before.totalBdt - 100,
+      refundableBdt: 100,
+      payments: [
+        { kind: "advance", amountBdt: 100, method: "bkash", reference },
+      ],
+    });
+    const doubleClick = await recordPayment(before, { amountBdt: 100 }).expect(
+      409,
+    );
+    expect(doubleClick.body.errorCode).toBe("ORDER_PAYMENTS_CHANGED");
+
+    const other = await managedOrder((await createGuestOrder(1)).id);
+    const reused = await recordPayment(other, {
+      amountBdt: 100,
+      reference: reference.toLowerCase(),
+    }).expect(409);
+    expect(reused.body.errorCode).toBe("ORDER_PAYMENT_REFERENCE_USED");
+    expect((await managedOrder(other.id)).advancePaidBdt).toBe(0);
+
+    const unitPriceBdt = before.lines[0].unitPriceBdt as number;
+    const edited = await saveItems(
+      paid.body,
+      { lines: [{ variantId: fixture.variantId, quantity: 2 }], combos: [] },
+      before.totalBdt + unitPriceBdt,
+    ).expect(200);
+    expect(edited.body.codAmountDueBdt).toBe(
+      before.totalBdt + unitPriceBdt - 100,
+    );
+
+    await confirmOrder(fixture.id);
+    const provider = mockPathaoApi({ orderReference: before.reference });
+    await request(app.getHttpServer())
+      .post(
+        `${API_V1_BASE_PATH}/delivery/pathao/manage/orders/${fixture.id}/book`,
+      )
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .set("Idempotency-Key", randomUUID())
+      .send()
+      .expect(201);
+    const booking = provider.requests.find(
+      ({ url, method }) =>
+        url.endsWith("/aladdin/api/v1/orders") && method === "POST",
+    );
+    expect(booking?.body).toMatchObject({
+      amount_to_collect: edited.body.codAmountDueBdt,
+    });
+    const booked = await managedOrder(fixture.id);
+    expect(booked).toMatchObject({
+      canRecordAdvance: false,
+      refundableBdt: 0,
+    });
+    const locked = await recordPayment(booked, { amountBdt: 50 }).expect(409);
+    expect(locked.body.errorCode).toBe("ORDER_PATHAO_BOOKING_BLOCKS_PAYMENT");
+    await removePayment(fixture.id, booked.payments[0].id).expect(409);
+  });
+
+  it("handles a fully prepaid Order through delivery, partial return, and refund", async () => {
+    const fixture = await createGuestOrder(4);
+    const placed = await managedOrder(fixture.id);
+    const order = (
+      await saveItems(
+        placed,
+        { lines: [{ variantId: fixture.variantId, quantity: 2 }], combos: [] },
+        placed.totalBdt + placed.lines[0].unitPriceBdt,
+      ).expect(200)
+    ).body;
+    const prepaid = await recordPayment(order, {
+      amountBdt: order.totalBdt,
+      method: "nagad",
+    }).expect(201);
+    expect(prepaid.body).toMatchObject({
+      codAmountDueBdt: 0,
+      canRecordAdvance: false,
+    });
+    await confirmOrder(fixture.id);
+    await dispatchOrder(fixture.id, staff.cookie).expect(201);
+    await removePayment(fixture.id, prepaid.body.payments[0].id).expect(409);
+    const inTransit = await managedOrder(fixture.id);
+    expect(inTransit.refundableBdt).toBe(0);
+    await recordPayment(inTransit, { kind: "refund", amountBdt: 1 }).expect(
+      422,
+    );
+
+    const recordOutcome = (
+      outcome: string,
+      acceptedItems?: { variantId: string; quantity: number }[],
+    ) =>
+      request(app.getHttpServer())
+        .post(
+          `${API_V1_BASE_PATH}/orders/manage/${fixture.id}/fulfillment-outcome`,
+        )
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .send({ outcome, reason: "Verified with the courier", acceptedItems })
+        .expect(201);
+    await recordOutcome("partially_delivered", [
+      { variantId: fixture.variantId, quantity: 1 },
+    ]);
+    const partial = await managedOrder(fixture.id);
+    const keptItemBdt = order.lines[0].unitPriceBdt as number;
+    expect(partial).toMatchObject({
+      codAmountDueBdt: 0,
+      amountPayableBdt: order.totalBdt - keptItemBdt,
+      refundableBdt: keptItemBdt,
+    });
+    const refunded = await recordPayment(partial, {
+      kind: "refund",
+      amountBdt: keptItemBdt,
+    }).expect(201);
+    const keptBdt = order.totalBdt - keptItemBdt;
+    expect(refunded.body).toMatchObject({
+      advancePaidBdt: keptBdt,
+      codAmountDueBdt: 0,
+      refundableBdt: keptBdt,
+    });
+    await recordPayment(refunded.body, {
+      kind: "refund",
+      amountBdt: 10,
+    }).expect(201);
+    await recordOutcome("returned");
+    const returned = await managedOrder(fixture.id);
+    expect(returned).toMatchObject({
+      codAmountDueBdt: 0,
+      refundableBdt: keptBdt - 10,
+      exchangeableBdt: 0,
+    });
+    const settled = await recordPayment(returned, {
+      kind: "refund",
+      amountBdt: keptBdt - 10,
+    }).expect(201);
+    expect(settled.body.refundableBdt).toBe(0);
+  });
+
+  it("counts a prepaid delivery as a completed customer Order", async () => {
+    const fixture = await createGuestOrder(1, { phone: "01798765431" });
+    const order = await managedOrder(fixture.id);
+    await recordPayment(order, { amountBdt: order.totalBdt }).expect(201);
+    await confirmOrder(fixture.id);
+    await dispatchOrder(fixture.id, staff.cookie).expect(201);
+    const completedCount = async () => {
+      const list = await request(app.getHttpServer())
+        .get(`${API_V1_BASE_PATH}/orders/manage`)
+        .query({ search: order.reference })
+        .set("Cookie", staff.cookie)
+        .expect(200);
+      expect(list.body.rows[0].advancePaidBdt).toBe(order.totalBdt);
+      return list.body.rows[0].customerCompletedOrderCount;
+    };
+    expect(await completedCount()).toBe(0);
+    await request(app.getHttpServer())
+      .post(
+        `${API_V1_BASE_PATH}/orders/manage/${fixture.id}/fulfillment-outcome`,
+      )
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({ outcome: "delivered", reason: "Delivered by the courier" })
+      .expect(201);
+    expect(await completedCount()).toBe(1);
+  });
+
+  it("keeps the advance through cancellation and reopening, then refunds or corrects it", async () => {
+    const fixture = await createGuestOrder(2);
+    const placed = await managedOrder(fixture.id);
+    const paid = await recordPayment(placed, { amountBdt: 120 }).expect(201);
+    const setStatus = (status: string) =>
+      request(app.getHttpServer())
+        .patch(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}/status`)
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .send({ status, reason: "Customer asked for this" })
+        .expect(200);
+    await setStatus("on_hold");
+    const held = await managedOrder(fixture.id);
+    const second = await recordPayment(held, { amountBdt: 30 }).expect(201);
+    await removePayment(fixture.id, second.body.payments[1].id).expect(200);
+    const cancelled = (await setStatus("cancelled")).body;
+    expect(cancelled).toMatchObject({
+      advancePaidBdt: 120,
+      refundableBdt: 120,
+      canRecordAdvance: false,
+      amountPayableBdt: 0,
+    });
+    const refunded = await recordPayment(cancelled, {
+      kind: "refund",
+      amountBdt: 70,
+    }).expect(201);
+    expect(refunded.body.refundableBdt).toBe(50);
+    const overdrawn = await removePayment(
+      fixture.id,
+      paid.body.payments[0].id,
+    ).expect(409);
+    expect(overdrawn.body.errorCode).toBe("ORDER_PAYMENT_REFUNDED");
+    const reopened = (await setStatus("pending")).body;
+    expect(reopened).toMatchObject({
+      advancePaidBdt: 50,
+      codAmountDueBdt: placed.totalBdt - 50,
+    });
+  });
+
+  it("corrects the phone and moves the Order to another area with its delivery charge", async () => {
+    const fixture = await createGuestOrder(2);
+    const placed = await managedOrder(fixture.id);
+    const paid = (await recordPayment(placed, { amountBdt: 50 }).expect(201))
+      .body;
+    const otherDistrict = geography.locations.find(
+      ({ id, level }) => level === "district" && id !== dhaka.id,
+    )!;
+    const rateFilter = eq(deliveryTariffDistrict.districtId, otherDistrict.id);
+    const [rate] = await database.db
+      .select()
+      .from(deliveryTariffDistrict)
+      .where(rateFilter);
+    const newFeeBdt = placed.delivery.grossAmountBdt + 60;
+    await database.db
+      .update(deliveryTariffDistrict)
+      .set({ feeBdt: newFeeBdt })
+      .where(rateFilter);
+    const saveAddress = (
+      order: { updatedAt: string | null },
+      address: object,
+      expectedDeliveryAmountBdt: number,
+    ) =>
+      request(app.getHttpServer())
+        .put(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}/address`)
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .send({
+          address: { ...checkoutBody(randomUUID()).address, ...address },
+          expectedDeliveryAmountBdt,
+          expectedUpdatedAt: order.updatedAt,
+        });
+
+    try {
+      await request(app.getHttpServer())
+        .patch(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}/status`)
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .send({ status: "no_answer" })
+        .expect(200);
+      const unanswered = await managedOrder(fixture.id);
+      expect(unanswered.canEditAddress).toBe(true);
+      const phone = "01898765432";
+      const corrected = await saveAddress(
+        unanswered,
+        { phone },
+        placed.delivery.grossAmountBdt,
+      ).expect(200);
+      expect(corrected.body).toMatchObject({
+        totalBdt: placed.totalBdt,
+        codAmountDueBdt: paid.codAmountDueBdt,
+        address: { phone: "+8801898765432" },
+      });
+      const found = await request(app.getHttpServer())
+        .get(`${API_V1_BASE_PATH}/orders/manage`)
+        .query({ search: phone })
+        .set("Cookie", staff.cookie)
+        .expect(200);
+      expect(found.body.rows.map(({ id }: { id: string }) => id)).toContain(
+        fixture.id,
+      );
+      const stale = await saveAddress(
+        unanswered,
+        { phone },
+        placed.delivery.grossAmountBdt,
+      ).expect(409);
+      expect(stale.body.errorCode).toBe("ORDER_ADDRESS_CHANGED");
+
+      const destination = {
+        geographyVersion: geography.datasetVersion,
+        divisionId: otherDistrict.parentId!,
+        districtId: otherDistrict.id,
+      };
+      const fee = await request(app.getHttpServer())
+        .post(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}/delivery-fee`)
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .send(destination)
+        .expect(200);
+      expect(fee.body).toEqual({ deliveryAmountBdt: newFeeBdt });
+      const oldFee = await saveAddress(
+        corrected.body,
+        { phone, ...destination },
+        placed.delivery.grossAmountBdt,
+      ).expect(409);
+      expect(oldFee.body.errorCode).toBe("ORDER_DELIVERY_FEE_CHANGED");
+      const moved = await saveAddress(
+        corrected.body,
+        { phone, ...destination },
+        newFeeBdt,
+      ).expect(200);
+      expect(moved.body).toMatchObject({
+        totalBdt: placed.totalBdt + 60,
+        codAmountDueBdt: placed.totalBdt + 60 - 50,
+        delivery: { grossAmountBdt: newFeeBdt },
+        address: { districtId: otherDistrict.id },
+      });
+
+      await confirmOrder(fixture.id);
+      await dispatchOrder(fixture.id, staff.cookie).expect(201);
+      const dispatched = await managedOrder(fixture.id);
+      expect(dispatched.canEditAddress).toBe(false);
+      const tooLate = await saveAddress(
+        dispatched,
+        { phone, ...destination },
+        newFeeBdt,
+      ).expect(409);
+      expect(tooLate.body.errorCode).toBe("ORDER_ADDRESS_NOT_EDITABLE");
+    } finally {
+      await database.db
+        .update(deliveryTariffDistrict)
+        .set({ feeBdt: rate!.feeBdt })
+        .where(rateFilter);
+    }
+  });
+
+  it("puts items that came back from the courier into stock once", async () => {
+    const fixture = await createGuestOrder(5);
+    const placed = await managedOrder(fixture.id);
+    await saveItems(
+      placed,
+      { lines: [{ variantId: fixture.variantId, quantity: 3 }], combos: [] },
+      placed.totalBdt + 2 * placed.lines[0].unitPriceBdt,
+    ).expect(200);
+    await confirmOrder(fixture.id);
+    await dispatchOrder(fixture.id, staff.cookie).expect(201);
+    expect((await managedOrder(fixture.id)).restockableItems).toEqual([]);
+    const restock = (quantity: number, expectedRestockedQuantity: number) =>
+      request(app.getHttpServer())
+        .post(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}/restock`)
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .send({
+          items: [{ variantId: fixture.variantId, quantity }],
+          expectedRestockedQuantity,
+        });
+    await restock(1, 0).expect(422);
+
+    const recordOutcome = (outcome: string, acceptedItems?: object[]) =>
+      request(app.getHttpServer())
+        .post(
+          `${API_V1_BASE_PATH}/orders/manage/${fixture.id}/fulfillment-outcome`,
+        )
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .send({ outcome, reason: "Verified with the courier", acceptedItems })
+        .expect(201);
+    await recordOutcome("partially_delivered", [
+      { variantId: fixture.variantId, quantity: 1 },
+    ]);
+    expect((await managedOrder(fixture.id)).restockableItems).toMatchObject([
+      { variantId: fixture.variantId, quantity: 3, returnedQuantity: 2 },
+    ]);
+    expect((await stockFor(fixture.variantId)).quantityOnHand).toBe(2);
+
+    const restocked = await restock(2, 0).expect(201);
+    expect(restocked.body).toMatchObject({
+      restockedQuantity: 2,
+      restockableItems: [{ quantity: 1, returnedQuantity: 0 }],
+    });
+    expect(await stockFor(fixture.variantId)).toMatchObject({
+      quantityOnHand: 4,
+      quantityReserved: 0,
+    });
+    const doubleClick = await restock(1, 0).expect(409);
+    expect(doubleClick.body.errorCode).toBe("ORDER_RESTOCK_CHANGED");
+    await restock(2, 2).expect(422);
+
+    await recordOutcome("returned");
+    const returned = await restock(1, 2).expect(201);
+    expect(returned.body.restockableItems).toEqual([]);
+    expect((await stockFor(fixture.variantId)).quantityOnHand).toBe(5);
+  });
+
+  function createStaffOrder(
+    variantId: string,
+    preview: { totalBdt: number; fingerprint: string },
+    extra: object,
+  ) {
+    return request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/orders/manage/manual`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .set("Idempotency-Key", randomUUID())
+      .send({
+        ...staffOrderInput(variantId),
+        acceptedTotalBdt: preview.totalBdt,
+        previewFingerprint: preview.fingerprint,
+        customerAgreed: true,
+        ...extra,
+      });
+  }
+
+  function staffOrderInput(variantId: string) {
+    return {
+      customerId: null,
+      address: checkoutBody(randomUUID()).address,
+      lines: [{ variantId, quantity: 1 }],
+      combos: [],
+    };
+  }
+
+  function previewStaffOrder(variantId: string, extra: object = {}) {
+    return request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/orders/manage/manual/preview`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({ ...staffOrderInput(variantId), ...extra });
+  }
+
+  async function deliverOrder(orderId: string) {
+    const { status } = await managedOrder(orderId);
+    if (status !== "confirmed") await confirmOrder(orderId);
+    await dispatchOrder(orderId, staff.cookie).expect(201);
+    await request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/orders/manage/${orderId}/fulfillment-outcome`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({ outcome: "delivered", reason: "Delivered by the courier" })
+      .expect(201);
+    return managedOrder(orderId);
+  }
+
+  it("refunds a delivered Order and never more than the customer paid", async () => {
+    const fixture = await createGuestOrder(2);
+    const placed = await managedOrder(fixture.id);
+    expect(placed).toMatchObject({ refundableBdt: 0, exchangeableBdt: 0 });
+    await recordPayment(placed, { amountBdt: 100 }).expect(201);
+    const delivered = await deliverOrder(fixture.id);
+    expect(delivered).toMatchObject({
+      refundableBdt: placed.totalBdt,
+      exchangeableBdt: placed.totalBdt,
+    });
+    await recordPayment(delivered, {
+      kind: "refund",
+      amountBdt: placed.totalBdt + 1,
+    }).expect(422);
+    const refunded = await recordPayment(delivered, {
+      kind: "refund",
+      amountBdt: placed.totalBdt - 30,
+      reference: "REFUND-TRX-1",
+    }).expect(201);
+    expect(refunded.body).toMatchObject({
+      advancePaidBdt: 100,
+      codAmountDueBdt: placed.totalBdt - 100,
+      refundableBdt: 30,
+    });
+    const repeated = await recordPayment(delivered, {
+      kind: "refund",
+      amountBdt: 30,
+    }).expect(409);
+    expect(repeated.body.errorCode).toBe("ORDER_PAYMENTS_CHANGED");
+    const refund = refunded.body.payments[1];
+    expect(refund).toMatchObject({ kind: "return_refund", canRemove: true });
+    expect(refunded.body.payments[0].canRemove).toBe(false);
+    const corrected = await removePayment(fixture.id, refund.id).expect(200);
+    expect(corrected.body.refundableBdt).toBe(placed.totalBdt);
+  });
+
+  it("sends an exchange with the returned item's value taken off the new Order", async () => {
+    const fixture = await createGuestOrder(2);
+    const placed = await managedOrder(fixture.id);
+    const creditBdt = placed.merchandiseGrossBdt as number;
+    const variantId = await createVariant(3, creditBdt);
+    const preview = (await previewStaffOrder(variantId).expect(200)).body;
+    const exchange = { orderId: fixture.id, creditBdt };
+    const early = await createStaffOrder(variantId, preview, {
+      exchange,
+    }).expect(422);
+    expect(early.body.errorCode).toBe("ORDER_REFUND_EXCEEDS_PAID");
+    expect((await stockFor(variantId)).quantityReserved).toBe(0);
+
+    await deliverOrder(fixture.id);
+    const created = await createStaffOrder(variantId, preview, {
+      exchange,
+    }).expect(201);
+    expect(created.body.codAmountDueBdt).toBe(preview.deliveryAmountBdt);
+    const replacement = await managedOrder(created.body.id);
+    expect(replacement.payments).toMatchObject([
+      {
+        kind: "advance",
+        method: "exchange",
+        amountBdt: creditBdt,
+        reference: placed.reference,
+        canRemove: false,
+      },
+    ]);
+    const original = await managedOrder(fixture.id);
+    expect(original).toMatchObject({
+      exchangeableBdt: placed.totalBdt - creditBdt,
+      payments: [
+        {
+          kind: "return_refund",
+          method: "exchange",
+          reference: created.body.reference,
+        },
+      ],
+    });
+    await removePayment(fixture.id, original.payments[0].id).expect(409);
+    await removePayment(replacement.id, replacement.payments[0].id).expect(409);
+    const again = await previewStaffOrder(variantId).expect(200);
+    await createStaffOrder(variantId, again.body, { exchange }).expect(422);
+  });
+
+  it("gives free delivery on new and existing Orders and can charge it again", async () => {
+    const variantId = await createVariant(3, 1000);
+    const charged = (await previewStaffOrder(variantId).expect(200)).body;
+    const free = (
+      await previewStaffOrder(variantId, { freeDelivery: true }).expect(200)
+    ).body;
+    expect(free).toMatchObject({ deliveryAmountBdt: 0, totalBdt: 1000 });
+    await previewStaffOrder(variantId, {
+      freeDelivery: true,
+      manualDiscountBdt: 1000,
+    }).expect(422);
+    const created = await createStaffOrder(variantId, free, {
+      freeDelivery: true,
+    }).expect(201);
+    expect(created.body.codAmountDueBdt).toBe(1000);
+
+    const setFreeDelivery = async (freeDelivery: boolean) =>
+      request(app.getHttpServer())
+        .patch(
+          `${API_V1_BASE_PATH}/orders/manage/${created.body.id}/free-delivery`,
+        )
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .send({
+          freeDelivery,
+          expectedUpdatedAt: (await managedOrder(created.body.id)).updatedAt,
+        });
+    const order = await managedOrder(created.body.id);
+    expect(order.delivery).toMatchObject({
+      grossAmountBdt: 0,
+      waivedAmountBdt: charged.deliveryAmountBdt,
+    });
+    const recharged = await setFreeDelivery(false);
+    expect(recharged.status).toBe(200);
+    expect(recharged.body).toMatchObject({
+      totalBdt: charged.totalBdt,
+      codAmountDueBdt: charged.totalBdt,
+      delivery: {
+        grossAmountBdt: charged.deliveryAmountBdt,
+        waivedAmountBdt: null,
+      },
+    });
+    const waived = await setFreeDelivery(true);
+    expect(waived.body).toMatchObject({
+      totalBdt: 1000,
+      codAmountDueBdt: 1000,
+    });
+    const moved = await request(app.getHttpServer())
+      .put(`${API_V1_BASE_PATH}/orders/manage/${created.body.id}/address`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({
+        address: staffOrderInput(variantId).address,
+        expectedDeliveryAmountBdt: 0,
+        expectedUpdatedAt: waived.body.updatedAt,
+      })
+      .expect(200);
+    expect(moved.body.totalBdt).toBe(1000);
+    const delivered = await deliverOrder(created.body.id);
+    expect(delivered.codAmountDueBdt).toBe(1000);
+    expect((await setFreeDelivery(false)).status).toBe(409);
+  });
+
+  it("warns staff about other open Orders and past returns for the same phone", async () => {
+    const phone = "01555123987";
+    const first = await createGuestOrder(1, { phone });
+    const second = await createGuestOrder(1, { phone });
+    const detail = await managedOrder(second.id);
+    const firstReference = (await managedOrder(first.id)).reference;
+    expect(detail.customerHistory).toEqual({
+      deliveredCount: 0,
+      returnedCount: 0,
+      cancelledCount: 0,
+      openOrders: [{ id: first.id, reference: firstReference }],
+    });
+    const listed = async () =>
+      (
+        await request(app.getHttpServer())
+          .get(`${API_V1_BASE_PATH}/orders/manage`)
+          .query({ search: detail.reference })
+          .set("Cookie", staff.cookie)
+          .expect(200)
+      ).body.rows[0].customerOpenOrderCount;
+    expect(await listed()).toBe(2);
+
+    await confirmOrder(first.id);
+    await dispatchOrder(first.id, staff.cookie).expect(201);
+    await request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/orders/manage/${first.id}/fulfillment-outcome`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({ outcome: "returned", reason: "Customer refused the parcel" })
+      .expect(201);
+    expect((await managedOrder(second.id)).customerHistory).toMatchObject({
+      returnedCount: 1,
+      openOrders: [],
+    });
+    expect(await listed()).toBe(1);
+    const preview = await previewStaffOrder(await createVariant(1), {
+      address: { ...checkoutBody(randomUUID()).address, phone },
+    }).expect(200);
+    expect(preview.body.customerHistory).toMatchObject({
+      returnedCount: 1,
+      openOrders: [{ id: second.id }],
+    });
+  });
+
+  it("counts advances and refunds on the dashboard without counting exchange credit", async () => {
+    const summary = async () =>
+      (
+        await request(app.getHttpServer())
+          .get(`${API_V1_BASE_PATH}/dashboard/overview`)
+          .query({ range: "7d" })
+          .set("Cookie", staff.cookie)
+          .expect(200)
+      ).body.summary;
+    const before = await summary();
+    const fixture = await createGuestOrder(2);
+    const placed = await managedOrder(fixture.id);
+    await recordPayment(placed, { amountBdt: placed.totalBdt }).expect(201);
+    const paid = await summary();
+    expect(paid.orderValueBdt - before.orderValueBdt).toBe(placed.totalBdt);
+    expect(paid.advanceReceivedBdt - before.advanceReceivedBdt).toBe(
+      placed.totalBdt,
+    );
+
+    const delivered = await deliverOrder(fixture.id);
+    await recordPayment(delivered, { kind: "refund", amountBdt: 10 }).expect(
+      201,
+    );
+    const creditBdt = 50;
+    const variantId = await createVariant(2, 500);
+    const preview = (await previewStaffOrder(variantId).expect(200)).body;
+    await createStaffOrder(variantId, preview, {
+      exchange: { orderId: fixture.id, creditBdt },
+    }).expect(201);
+    const after = await summary();
+    expect(after.refundedBdt - before.refundedBdt).toBe(10);
+    expect(after.advanceReceivedBdt).toBe(paid.advanceReceivedBdt);
+    expect(after.orderValueBdt - paid.orderValueBdt).toBe(
+      preview.totalBdt - 10 - creditBdt,
+    );
+  });
+
+  it("records an advance while creating a staff Order", async () => {
+    const variantId = await createVariant(3, 1000);
+    const input = {
+      customerId: null,
+      address: checkoutBody(randomUUID()).address,
+      lines: [{ variantId, quantity: 1 }],
+      combos: [],
+    };
+    const post = (path: string, body: object) =>
+      request(app.getHttpServer())
+        .post(`${API_V1_BASE_PATH}/orders/manage/${path}`)
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .set("Idempotency-Key", randomUUID())
+        .send(body);
+    const preview = await post("manual/preview", input).expect(200);
+    const create = (amountBdt: number) =>
+      post("manual", {
+        ...input,
+        acceptedTotalBdt: preview.body.totalBdt,
+        previewFingerprint: preview.body.fingerprint,
+        customerAgreed: true,
+        advance: { amountBdt, method: "bkash", reference: null },
+      });
+    await create(preview.body.totalBdt + 1).expect(422);
+    expect((await stockFor(variantId)).quantityReserved).toBe(0);
+    const created = await create(400).expect(201);
+    expect(created.body.codAmountDueBdt).toBe(preview.body.totalBdt - 400);
+    expect(await managedOrder(created.body.id as string)).toMatchObject({
+      totalBdt: preview.body.totalBdt,
+      advancePaidBdt: 400,
+      codAmountDueBdt: preview.body.totalBdt - 400,
+      payments: [{ kind: "advance", amountBdt: 400 }],
     });
   });
 

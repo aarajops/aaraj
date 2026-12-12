@@ -10,7 +10,6 @@ import {
   OrderDispatchInputSchema,
   type Order,
   type OrderManagementDetail,
-  type OrderStatusAction,
   type OrderStatusUpdateInput,
   type OrderDispatchInput,
   type OrderFulfillmentOutcomeInput,
@@ -49,14 +48,17 @@ import {
   getOrderLineAcceptedQuantity,
   humanize,
   humanizeFulfillmentStatus,
+  isOrderPaidInFull,
 } from "./orders-format";
 import { OrderStatusBadge } from "./order-status-badges";
+import { OrderAddressEditor } from "./order-address-editor";
+import { CustomerHistoryNote } from "./customer-history-note";
+import { OrderPaymentsPanel } from "./order-payments-panel";
+import { OrderRestockPanel } from "./order-restock-panel";
 import { PathaoBookingPanel } from "./pathao-booking-panel";
 import { OrderStatusMenu } from "./order-status-menu";
 
-type OrderReviewOrder = Order & {
-  availableStatusActions?: OrderStatusAction[];
-};
+type OrderReviewOrder = Order & Partial<OrderManagementDetail>;
 
 export function OrderReview({
   initialOrder,
@@ -79,6 +81,7 @@ export function OrderReview({
   >({});
   const [collectionReason, setCollectionReason] = useState("");
   const [collectionAmount, setCollectionAmount] = useState("");
+  const [addressEditorOpen, setAddressEditorOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dispatchCommand = useRef<{ fingerprint: string; id: string } | null>(
@@ -87,6 +90,13 @@ export function OrderReview({
 
   function applyOrderUpdate(updatedOrder: Order) {
     setOrder(updatedOrder);
+    if (!isManagementDetail(updatedOrder)) refreshOrder();
+  }
+
+  function refreshOrder() {
+    void fetchManagedOrder(order.id)
+      .then(applyOrderUpdate)
+      .catch(() => undefined);
   }
 
   async function updateStatus(input: OrderStatusUpdateInput) {
@@ -368,6 +378,13 @@ export function OrderReview({
               <p className="mt-1 text-xl font-semibold tabular-nums">
                 {formatBdtPrice({ amountBdt: order.codAmountDueBdt })}
               </p>
+              {order.advancePaidBdt > 0 && (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {formatBdtPrice({ amountBdt: order.advancePaidBdt })} advance
+                  paid
+                  {isOrderPaidInFull(order) ? " · Paid in full" : ""}
+                </p>
+              )}
               {order.collectionStatus !== "uncollected" && (
                 <p className="mt-1 text-sm text-muted-foreground sm:max-w-xs">
                   {order.collectionStatus === "collected"
@@ -382,43 +399,72 @@ export function OrderReview({
               className="min-w-0"
               aria-labelledby="order-recipient-heading"
             >
-              <h2 className="font-semibold" id="order-recipient-heading">
-                Recipient and delivery address
-              </h2>
-              <address className="mt-2 break-words not-italic leading-6">
-                <span className="font-medium">
-                  {order.address.recipientName}
-                </span>
-                <br />
-                <a
-                  aria-label={`Call ${order.address.recipientName} at ${order.address.phone}`}
-                  className="underline underline-offset-4"
-                  href={`tel:${order.address.phone}`}
-                >
-                  {order.address.phone}
-                </a>
-                <br />
-                {[
-                  order.address.house,
-                  order.address.street,
-                  order.address.doorstepDetails,
-                  order.address.upazilaName,
-                  order.address.districtName,
-                  order.address.divisionName,
-                  order.address.postalCode,
-                ]
-                  .filter(Boolean)
-                  .join(", ")}
-                {order.address.instructions ? (
-                  <>
-                    <br />
-                    <span className="text-muted-foreground">
-                      Instructions:
-                    </span>{" "}
-                    {order.address.instructions}
-                  </>
-                ) : null}
-              </address>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-semibold" id="order-recipient-heading">
+                  Recipient and delivery address
+                </h2>
+                {order.canEditAddress && !addressEditorOpen && (
+                  <Button
+                    disabled={pending}
+                    onClick={() => setAddressEditorOpen(true)}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    Edit address
+                  </Button>
+                )}
+              </div>
+              <div className="mt-2 empty:hidden">
+                <CustomerHistoryNote history={order.customerHistory ?? null} />
+              </div>
+              {addressEditorOpen &&
+              isManagementDetail(order) &&
+              order.canEditAddress ? (
+                <div className="mt-3">
+                  <OrderAddressEditor
+                    key={order.updatedAt}
+                    onClose={() => setAddressEditorOpen(false)}
+                    onUpdated={applyOrderUpdate}
+                    order={order}
+                  />
+                </div>
+              ) : (
+                <address className="mt-2 break-words not-italic leading-6">
+                  <span className="font-medium">
+                    {order.address.recipientName}
+                  </span>
+                  <br />
+                  <a
+                    aria-label={`Call ${order.address.recipientName} at ${order.address.phone}`}
+                    className="underline underline-offset-4"
+                    href={`tel:${order.address.phone}`}
+                  >
+                    {order.address.phone}
+                  </a>
+                  <br />
+                  {[
+                    order.address.house,
+                    order.address.street,
+                    order.address.doorstepDetails,
+                    order.address.upazilaName,
+                    order.address.districtName,
+                    order.address.divisionName,
+                    order.address.postalCode,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                  {order.address.instructions ? (
+                    <>
+                      <br />
+                      <span className="text-muted-foreground">
+                        Instructions:
+                      </span>{" "}
+                      {order.address.instructions}
+                    </>
+                  ) : null}
+                </address>
+              )}
             </section>
             <section className="min-w-0" aria-labelledby="order-items-heading">
               <h2 className="font-semibold" id="order-items-heading">
@@ -686,14 +732,24 @@ export function OrderReview({
             reservation was released.
           </p>
         )}
+        {isManagementDetail(order) && (
+          <div className="empty:hidden rounded-2xl border border-border bg-card/70 p-5 sm:p-6">
+            <OrderPaymentsPanel
+              disabled={pending}
+              onUpdated={applyOrderUpdate}
+              order={order}
+            />
+          </div>
+        )}
+        {isManagementDetail(order) && (
+          <div className="empty:hidden rounded-2xl border border-border bg-card/70 p-5 sm:p-6">
+            <OrderRestockPanel onUpdated={applyOrderUpdate} order={order} />
+          </div>
+        )}
         <PathaoBookingPanel
           handoffError={error}
           handoffPending={pending}
-          onFulfillmentUpdated={() =>
-            void fetchManagedOrder(order.id)
-              .then(applyOrderUpdate)
-              .catch(() => undefined)
-          }
+          onFulfillmentUpdated={refreshOrder}
           onRecordPickup={recordPathaoPickup}
           order={order}
         />
@@ -897,4 +953,10 @@ export function OrderReview({
       </article>
     </>
   );
+}
+
+function isManagementDetail(
+  order: OrderReviewOrder,
+): order is OrderManagementDetail {
+  return order.payments !== undefined;
 }
