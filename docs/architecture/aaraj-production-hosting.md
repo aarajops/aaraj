@@ -28,8 +28,9 @@ authorization, or deployment have been verified.
   and catalog-cache prefixes explicitly, then limit the ACL key patterns to
   those AARAJ prefixes. Do not expose Redis publicly.
 - Store AARAJ production secrets on the VPS in root-managed files with narrow
-  ownership and permissions. The API alone receives runtime secrets; the
-  storefront does not receive database or provider credentials. Keep the
+  ownership and permissions. The API receives the runtime secrets, and the
+  [daily briefing](#daily-telegram-briefing) receives only its own database and
+  Telegram values; the storefront does not receive database or provider credentials. Keep the
   public canonical origin in `/etc/sites/aaraj/site.env`; it is the only value
   shared with the storefront process. Migration credentials are separately
   available only to the migration service. GitHub receives neither database
@@ -321,6 +322,113 @@ until the repository's review rules are verified in GitHub.
 4. Verify API readiness and the runtime role's restricted permissions before
    accepting traffic. The migration runner applies the checked-in runtime
    grant policy before activation.
+
+## Daily Telegram briefing
+
+`aaraj-daily-briefing.timer` starts one command at 6:45 PM Asia/Dhaka. The
+command is packaged with the API but runs as its own process, so checkout does
+not depend on it or on Telegram. It prints the briefing by default and sends it
+only with `--send`. [Metric definitions](commerce-dashboard-metrics.md#daily-briefing)
+explain both counts.
+
+### Database access
+
+The job uses its own PostgreSQL login, `aaraj_briefing`, created by
+`infrastructure/production/host/briefing-role.sql`. Never put `aaraj_runtime` in
+`briefing.env`: that role can change orders, carts, and stock. The briefing
+login can read only these columns:
+
+| Table | Readable columns |
+| --- | --- |
+| `orders.order_header` | `id`, `created_at`, `status`, `fulfillment_status` |
+| `orders.pathao_booking_claim` | `order_id` |
+| `delivery.pathao_booking` | `order_id`, `status` |
+
+It has no write privileges on application data and cannot read names, phone
+numbers, addresses, or accounts. PostgreSQL lets every login create its own
+temporary tables by default; those are private to the session and hold no AARAJ
+data. If a migration renames a listed column, or recreates one of these tables,
+update the grants and this table in the same change.
+
+### Setup
+
+Deployments do not install or update these host files or the login. Run the
+steps from a reviewed repository checkout on the VPS, with root access and a
+PostgreSQL administrator.
+
+1. Deploy a release that contains `api/dist/dashboard/daily-briefing.js`.
+2. Create the login, then set a generated password at the prompt. This example
+   assumes PostgreSQL runs on the VPS; otherwise connect as its administrator.
+
+   ```bash
+   sudo -u postgres psql -v ON_ERROR_STOP=1 -d aaraj_production \
+     < infrastructure/production/host/briefing-role.sql
+   sudo -u postgres psql -d aaraj_production -c '\password aaraj_briefing'
+   ```
+
+   If `pg_hba.conf` lists roles by name, allow `aaraj_briefing` over TLS to
+   `aaraj_production` only.
+3. Check its access. The result must be exactly the seven `SELECT` rows above:
+
+   ```bash
+   sudo -u postgres psql -d aaraj_production -c "
+     SELECT table_schema, table_name, column_name, privilege_type
+     FROM information_schema.column_privileges
+     WHERE grantee IN ('aaraj_briefing', 'PUBLIC')
+       AND table_schema NOT IN ('pg_catalog', 'information_schema')
+     ORDER BY 1, 2, 3"
+   ```
+
+4. Copy `briefing.env.example` to `/etc/sites/aaraj/briefing.env`, set owner
+   `root:root` and mode `0600`, then fill in the values. The chat ID must be the
+   numeric ID of the private chat. Do not put Telegram values in `runtime.env`.
+5. Preview the briefing. This does not contact Telegram:
+
+   ```bash
+   sudo systemd-run --pipe --wait --collect --uid=aaraj --gid=aaraj \
+     --property=SupplementaryGroups=aaraj-code \
+     --property=EnvironmentFile=/etc/sites/aaraj/briefing.env \
+     --setenv=NODE_ENV=production \
+     /usr/bin/node /srv/sites/aaraj/releases/current/api/dist/dashboard/daily-briefing.js
+   ```
+
+6. Compare the counts with Admin at the same moment:
+   - **Orders placed today:** today's point in the dashboard activity chart.
+   - **Awaiting Pathao booking in Admin:** on Orders, filter by **Confirmed**
+     and **Awaiting pickup (stock held)**, then count the rows whose courier
+     status is **Not booked** or **Cancelled**.
+7. After both counts match, install the units and send one message manually:
+
+   ```bash
+   sudo install -o root -g root -m 0644 \
+     infrastructure/production/host/aaraj-daily-briefing.service \
+     infrastructure/production/host/aaraj-daily-briefing.timer \
+     /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl start aaraj-daily-briefing.service
+   ```
+
+8. After that message arrives, turn on the schedule and check the next run:
+
+   ```bash
+   sudo systemctl enable --now aaraj-daily-briefing.timer
+   systemctl list-timers aaraj-daily-briefing.timer
+   ```
+
+Turn it off with `sudo systemctl disable --now aaraj-daily-briefing.timer`.
+
+### Failures
+
+Each run makes one send attempt and nothing retries it. Read the result with
+`sudo journalctl -u aaraj-daily-briefing.service`:
+
+- **"was not sent":** fix the cause, then start the service again. HTTP 401
+  means a wrong token, 400 usually a wrong chat ID, and 403 a blocked bot.
+- **"Check the chat before sending again":** Telegram may have delivered the
+  message. Start the service again only if it is not in the chat.
+
+A run missed while the server is off is skipped. There is no separate alert, so
+a missing message is the only sign of a failure outside the journal.
 
 ## Failed deployment
 

@@ -1,0 +1,21 @@
+[Unit]
+Description=AARAJ daily Telegram briefing
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=aaraj
+Group=aaraj
+SupplementaryGroups=aaraj-code
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/sites/aaraj/briefing.env
+WorkingDirectory=/srv/sites/aaraj/releases/current/api
+ExecStart=/usr/bin/node /srv/sites/aaraj/releases/current/api/dist/dashboard/daily-briefing.js --send
+TimeoutStartSec=2min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true

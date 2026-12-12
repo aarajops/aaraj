@@ -1,11 +1,13 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { Test } from "@nestjs/testing";
 import type { NestExpressApplication } from "@nestjs/platform-express";
+import { Pool } from "pg";
 import request from "supertest";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { afterEach, beforeEach, vi } from "vitest";
 import {
   API_V1_BASE_PATH,
@@ -33,6 +35,7 @@ import {
 } from "../src/delivery/delivery-schema.js";
 import { AccessService } from "../src/platform/authorization/access.service.js";
 import { AuditService } from "../src/platform/audit/audit.service.js";
+import { getPostgresPool } from "../src/platform/database/database-client.js";
 import { DatabaseService } from "../src/platform/database/database.service.js";
 import {
   inventoryReservationCommand,
@@ -49,6 +52,7 @@ import {
   orderPathaoBookingClaim,
   orderReferenceCounter,
 } from "../src/orders/orders-schema.js";
+import { DashboardService } from "../src/dashboard/dashboard.service.js";
 import { OrdersService } from "../src/orders/orders.service.js";
 import {
   pathaoApiToken,
@@ -703,6 +707,13 @@ describe("COD Orders and checkout", () => {
   }
 
   async function setOrderAge(orderId: string, ageHours: number) {
+    await setOrderCreatedAt(
+      orderId,
+      sql`clock_timestamp() - ${ageHours} * interval '1 hour'`,
+    );
+  }
+
+  async function setOrderCreatedAt(orderId: string, createdAt: SQL) {
     await database.db.transaction(async (transaction) => {
       await transaction.execute(
         sql`ALTER TABLE orders.order_header DISABLE TRIGGER order_header_protect_update`,
@@ -710,7 +721,7 @@ describe("COD Orders and checkout", () => {
       try {
         await transaction.execute(sql`
           WITH fixture_time AS (
-            SELECT clock_timestamp() - ${ageHours} * interval '1 hour' AS created_at
+            SELECT ${createdAt} AS created_at
           )
           UPDATE orders.order_header AS order_row
           SET created_at = fixture_time.created_at,
@@ -7203,6 +7214,261 @@ describe("COD Orders and checkout", () => {
     expect(reviewed.status).toBe("confirmed");
     expect(reviewed.cancellationReason).toBeNull();
     expect((await stockFor(fixture.variantId)).quantityReserved).toBe(1);
+  });
+
+  it("counts daily briefing Orders from Dhaka midnight", async () => {
+    const dashboard = app.get(DashboardService);
+    const ordersToday = async () =>
+      (await dashboard.getDailyBriefing()).ordersPlacedToday;
+    const midnight = sql`(now() AT TIME ZONE 'Asia/Dhaka')::date::timestamp AT TIME ZONE 'Asia/Dhaka'`;
+    const before = await ordersToday();
+    const atMidnight = await createGuestOrder();
+    const beforeMidnight = await createGuestOrder();
+    const cancelled = await createGuestOrder();
+    expect(await ordersToday()).toBe(before + 3);
+
+    await setOrderCreatedAt(atMidnight.id, midnight);
+    expect(await ordersToday()).toBe(before + 3);
+    await setOrderCreatedAt(
+      beforeMidnight.id,
+      sql`${midnight} - interval '1 millisecond'`,
+    );
+    expect(await ordersToday()).toBe(before + 2);
+
+    await request(app.getHttpServer())
+      .patch(`${API_V1_BASE_PATH}/orders/manage/${cancelled.id}/status`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({ status: "cancelled", reason: "Customer changed their mind" })
+      .expect(200);
+    expect(await ordersToday()).toBe(before + 2);
+    expect((await dashboard.getOverview("7d")).daily.at(-1)?.ordersPlaced).toBe(
+      before + 2,
+    );
+  });
+
+  it("counts only confirmed Orders that can start a new Pathao booking in the daily briefing", async () => {
+    const dashboard = app.get(DashboardService);
+    const awaitingBooking = async () =>
+      (await dashboard.getDailyBriefing()).awaitingPathaoBooking;
+    const before = await awaitingBooking();
+    const fixture = await createGuestOrder();
+    expect(await awaitingBooking()).toBe(before);
+    await confirmOrder(fixture.id);
+    await setOrderAge(fixture.id, 72);
+    expect(await awaitingBooking()).toBe(before + 1);
+
+    for (const status of [
+      "submitting",
+      "booked",
+      "outcome_unknown",
+      "reconciliation_required",
+    ] as const) {
+      await database.db.insert(orderPathaoBookingClaim).values({
+        orderId: fixture.id,
+        commandId: randomUUID(),
+        requestFingerprint: "d".repeat(64),
+        status,
+      });
+      expect(await awaitingBooking(), status).toBe(before);
+      await database.db
+        .delete(orderPathaoBookingClaim)
+        .where(eq(orderPathaoBookingClaim.orderId, fixture.id));
+      expect(await awaitingBooking()).toBe(before + 1);
+    }
+
+    const order = await orderById(fixture.id);
+    const bookingId = randomUUID();
+    await database.db.insert(pathaoBooking).values({
+      id: bookingId,
+      orderId: fixture.id,
+      environment: "live",
+      storeId: 101,
+      deliveryType: 48,
+      parcelQuantity: 1,
+      parcelWeightKg: 0.5,
+      merchantOrderId: order!.reference,
+      commandId: randomUUID(),
+      requestFingerprint: "d".repeat(64),
+      status: "outcome_unknown",
+      createdBy: staff.id,
+    });
+    expect(await awaitingBooking()).toBe(before);
+    await database.db
+      .delete(pathaoBooking)
+      .where(eq(pathaoBooking.id, bookingId));
+
+    await request(app.getHttpServer())
+      .patch(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}/status`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({ status: "on_hold", reason: "Customer asked to wait" })
+      .expect(200);
+    expect(await awaitingBooking()).toBe(before);
+  });
+
+  it("returns a reset Pathao booking to the daily briefing count", async () => {
+    const dashboard = app.get(DashboardService);
+    const awaitingBooking = async () =>
+      (await dashboard.getDailyBriefing()).awaitingPathaoBooking;
+    const before = await awaitingBooking();
+    const fixture = await createGuestOrder();
+    await confirmOrder(fixture.id);
+    const order = await orderById(fixture.id);
+    mockPathaoApi({ orderReference: order!.reference });
+    const post = (action: string) =>
+      request(app.getHttpServer())
+        .post(
+          `${API_V1_BASE_PATH}/delivery/pathao/manage/orders/${fixture.id}/${action}`,
+        )
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .set("Idempotency-Key", randomUUID())
+        .send();
+
+    expect(await awaitingBooking()).toBe(before + 1);
+    await post("book").expect(201);
+    expect(await awaitingBooking()).toBe(before);
+    await post("reset").expect(200);
+    expect(await awaitingBooking()).toBe(before + 1);
+    await post("book").expect(201);
+    expect(await awaitingBooking()).toBe(before);
+  });
+
+  it("runs the daily briefing with a login that cannot write or read customer details", async () => {
+    const fixture = await createGuestOrder();
+    await confirmOrder(fixture.id);
+    const roleSql = await readFile(
+      new URL(
+        "../../../infrastructure/production/host/briefing-role.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const rolePassword = randomUUID();
+    const admin = getPostgresPool();
+    let briefingPool: Pool | undefined;
+    try {
+      await admin.query(roleSql);
+      await admin.query(`ALTER ROLE aaraj_briefing PASSWORD '${rolePassword}'`);
+
+      const expected = await app.get(DashboardService).getDailyBriefing();
+      expect(expected.ordersPlacedToday).toBeGreaterThan(0);
+      expect(expected.awaitingPathaoBooking).toBeGreaterThan(0);
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL("../dist/dashboard/daily-briefing.js", import.meta.url),
+          ),
+        ],
+        {
+          env: {
+            ...process.env,
+            POSTGRES_USER: "aaraj_briefing",
+            POSTGRES_PASSWORD: rolePassword,
+          },
+          timeout: 20_000,
+        },
+      );
+      expect(stdout).toContain(
+        `Orders placed today: ${expected.ordersPlacedToday}\n`,
+      );
+      expect(stdout).toContain(
+        `Awaiting Pathao booking in Admin: ${expected.awaitingPathaoBooking}\n`,
+      );
+
+      const columns = await admin.query<{ name: string }>(`
+        SELECT format('%s.%s.%s', n.nspname, c.relname, a.attname) AS name
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+          AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+          AND a.attnum > 0 AND NOT a.attisdropped
+          AND has_column_privilege('aaraj_briefing', c.oid, a.attnum, 'SELECT')
+        ORDER BY name
+      `);
+      expect(columns.rows.map(({ name }) => name)).toEqual([
+        "delivery.pathao_booking.order_id",
+        "delivery.pathao_booking.status",
+        "orders.order_header.created_at",
+        "orders.order_header.fulfillment_status",
+        "orders.order_header.id",
+        "orders.order_header.status",
+        "orders.pathao_booking_claim.order_id",
+      ]);
+      const writes = await admin.query(`
+        SELECT n.nspname, c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+          AND CASE
+            WHEN c.relkind = 'S' THEN
+              has_sequence_privilege('aaraj_briefing', c.oid, 'USAGE, UPDATE')
+            WHEN c.relkind IN ('r', 'p', 'v', 'm', 'f') THEN
+              has_table_privilege('aaraj_briefing', c.oid, 'DELETE, TRUNCATE, TRIGGER')
+              OR has_any_column_privilege('aaraj_briefing', c.oid, 'INSERT, UPDATE, REFERENCES')
+            ELSE false
+          END
+      `);
+      expect(writes.rows).toEqual([]);
+      const elevated = await admin.query(`
+        SELECT 1 FROM pg_roles
+        WHERE rolname = 'aaraj_briefing'
+          AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+        UNION ALL
+        SELECT 1 FROM pg_auth_members WHERE member = 'aaraj_briefing'::regrole
+        UNION ALL
+        SELECT 1 FROM pg_namespace
+        WHERE has_schema_privilege('aaraj_briefing', oid, 'CREATE')
+        UNION ALL
+        SELECT 1 FROM pg_proc p
+        WHERE p.prosecdef
+          AND has_schema_privilege('aaraj_briefing', p.pronamespace, 'USAGE')
+          AND has_function_privilege('aaraj_briefing', p.oid, 'EXECUTE')
+      `);
+      expect(elevated.rows).toEqual([]);
+
+      briefingPool = new Pool({
+        host: process.env.POSTGRES_HOST,
+        port: Number(process.env.POSTGRES_PORT),
+        database: process.env.POSTGRES_DB,
+        user: "aaraj_briefing",
+        password: rolePassword,
+        max: 1,
+      });
+      for (const statement of [
+        "SELECT address_snapshot FROM orders.order_header",
+        "SELECT address_search_tokens FROM orders.order_header",
+        "SELECT customer_id FROM orders.order_header",
+        "SELECT * FROM orders.order_header",
+        "SELECT form_ciphertext FROM orders.checkout_draft",
+        "SELECT name, email FROM identity.user",
+        "UPDATE orders.order_header SET status = 'cancelled'",
+        "INSERT INTO orders.pathao_booking_claim (order_id) VALUES (gen_random_uuid())",
+        "DELETE FROM orders.pathao_booking_claim",
+        "UPDATE delivery.pathao_booking SET status = 'cancelled'",
+        "UPDATE inventory.stock_balance SET quantity_on_hand = 0",
+        "DELETE FROM cart.customer_cart_line",
+        "CREATE TABLE orders.briefing_probe (id integer)",
+      ]) {
+        await expect(
+          briefingPool.query(statement),
+          statement,
+        ).rejects.toMatchObject({ code: "42501" });
+      }
+    } finally {
+      await briefingPool?.end();
+      const role = await admin.query(
+        "SELECT 1 FROM pg_roles WHERE rolname = 'aaraj_briefing'",
+      );
+      if (role.rowCount) {
+        await admin.query(
+          "DROP OWNED BY aaraj_briefing; DROP ROLE aaraj_briefing",
+        );
+      }
+    }
   });
 });
 
