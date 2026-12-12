@@ -50,5 +50,6 @@
   "0074_order_line_accepted_quantity.sql": "compatible",
   "0075_manual_staff_order_source.sql": "compatible",
   "0076_order_line_accepted_quantity_protection.sql": "compatible",
-  "0077_combo_order_cod_rules.sql": "compatible"
+  "0077_combo_order_cod_rules.sql": "compatible",
+  "0078_order_item_quantity_decrease.sql": "compatible"
 }

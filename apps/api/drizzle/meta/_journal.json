@@ -547,6 +547,13 @@
       "when": 1796821197399,
       "tag": "0077_combo_order_cod_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1797067932439,
+      "tag": "0078_order_item_quantity_decrease",
+      "breakpoints": true
     }
   ]
 }

@@ -11,6 +11,7 @@ import {
   API_V1_BASE_PATH,
   type BangladeshGeography,
   type CreateOrderInput,
+  type Order,
   type OrderAddress,
 } from "@aaraj/contracts";
 import { auth } from "../src/auth/auth.js";
@@ -2097,172 +2098,283 @@ describe("COD Orders and checkout", () => {
     return created.body.id as string;
   }
 
-  it("lets staff swap combo item colors and sizes while moving stock and keeping the combo price", async () => {
+  type OrderItems = {
+    lines: { variantId: string; quantity: number }[];
+    combos: {
+      lineId: string;
+      productId: string;
+      comboRevision: number;
+      quantity: number;
+      selections: { componentId: string; variantId: string }[];
+    }[];
+  };
+
+  async function managedOrder(orderId: string) {
+    const response = await request(app.getHttpServer())
+      .get(`${API_V1_BASE_PATH}/orders/manage/${orderId}`)
+      .set("Cookie", staff.cookie)
+      .expect(200);
+    return response.body;
+  }
+
+  function orderItems(order: Order): OrderItems {
+    return {
+      lines: order.lines
+        .filter(({ comboGroupId }) => comboGroupId === null)
+        .map(({ variantId, quantity }) => ({ variantId, quantity })),
+      combos: order.comboGroups.map((group) => ({
+        lineId: group.id,
+        productId: group.productId,
+        comboRevision: group.comboRevision,
+        quantity: group.quantity,
+        selections: group.selections.map(({ componentId, variantId }) => ({
+          componentId,
+          variantId,
+        })),
+      })),
+    };
+  }
+
+  function saveItems(
+    order: Order & { updatedAt: string | null },
+    items: OrderItems,
+    expectedTotalBdt: number,
+  ) {
+    return request(app.getHttpServer())
+      .put(`${API_V1_BASE_PATH}/orders/manage/${order.id}/items`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({ ...items, expectedUpdatedAt: order.updatedAt, expectedTotalBdt });
+  }
+
+  it("changes combo items, quantity, and the combo itself while moving stock", async () => {
     const combo = await createComboFixture(2, 3, "mix_colors_one_size");
+    const otherCombo = await createComboFixture(2, 3, "mix_sizes_and_colors");
+    const fixed = await configureComboMode(
+      otherCombo.productId,
+      "fixed_combo",
+      otherCombo.componentProductIds,
+    );
     const orderId = await createManualComboOrder(
       combo,
       combo.componentSelections,
     );
-    const before = await request(app.getHttpServer())
-      .get(`${API_V1_BASE_PATH}/orders/manage/${orderId}`)
-      .set("Cookie", staff.cookie)
-      .expect(200);
-    expect(before.body).toMatchObject({
-      canEditItems: false,
-      canEditCombos: true,
-    });
-    const group = before.body.comboGroups[0] as {
-      id: string;
-      selections: Array<{ variantId: string }>;
-    };
-    const originalVariantIds = group.selections.map(
-      ({ variantId }) => variantId,
-    );
+    const before = await managedOrder(orderId);
+    expect(before.canEditItems).toBe(true);
+    const items = orderItems(before);
 
-    const options = await request(app.getHttpServer())
-      .get(
-        `${API_V1_BASE_PATH}/orders/manage/${orderId}/combos/${group.id}/options`,
-      )
-      .set("Cookie", staff.cookie)
-      .expect(200);
-    const optionVariants = (
-      options.body.combo.components as Array<{
-        variants: Array<{ variantId: string; availableQuantity: number }>;
-      }>
-    ).flatMap(({ variants }) => variants);
-    // Units this group already holds count as free to reuse.
-    for (const variantId of combo.variantIds) {
-      expect(
-        optionVariants.find((variant) => variant.variantId === variantId)
-          ?.availableQuantity,
-      ).toBe(2);
-    }
-
-    // Swap one item to another color in the same size.
-    const oneColor = [
-      combo.redSelections[0]!,
+    const mixedSizes = structuredClone(items);
+    mixedSizes.combos[0]!.selections = [
+      combo.differentSizeSelections[0]!,
       ...combo.componentSelections.slice(1),
     ];
-    const swapped = await request(app.getHttpServer())
-      .patch(
-        `${API_V1_BASE_PATH}/orders/manage/${orderId}/combos/${group.id}/selections`,
-      )
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .send({ expectedVariantIds: originalVariantIds, selections: oneColor })
-      .expect(200);
-    expect(
-      swapped.body.comboGroups[0].selections.map(
-        ({ variantId }: { variantId: string }) => variantId,
-      ),
-    ).toEqual(oneColor.map(({ variantId }) => variantId));
-    expect(swapped.body.comboGroups[0].selections[0]).toMatchObject({
-      color: "Red",
-      sizeLabel: "M",
-    });
-    expect(swapped.body.merchandiseGrossBdt).toBe(combo.priceBdt);
-    expect(swapped.body.comboGroups[0].grossAmountBdt).toBe(combo.priceBdt);
-    expect(
-      (await stockFor(combo.componentSelections[0]!.variantId))
-        .quantityReserved,
-    ).toBe(0);
-    expect(
-      (await stockFor(combo.redSelections[0]!.variantId)).quantityReserved,
-    ).toBe(1);
+    const mismatch = await saveItems(
+      before,
+      mixedSizes,
+      before.totalBdt,
+    ).expect(422);
+    expect(mismatch.body.errorCode).toBe("COMBO_SIZE_MISMATCH");
 
-    // A stale request is rejected without moving stock.
-    await request(app.getHttpServer())
-      .patch(
-        `${API_V1_BASE_PATH}/orders/manage/${orderId}/combos/${group.id}/selections`,
-      )
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .send({
-        expectedVariantIds: originalVariantIds,
-        selections: combo.differentSizeSelections,
-      })
-      .expect(409);
-
-    // Mixed sizes break the one-size rule.
-    await request(app.getHttpServer())
-      .patch(
-        `${API_V1_BASE_PATH}/orders/manage/${orderId}/combos/${group.id}/selections`,
-      )
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .send({
-        expectedVariantIds: oneColor.map(({ variantId }) => variantId),
-        selections: [combo.differentSizeSelections[0]!, ...oneColor.slice(1)],
-      })
-      .expect(422);
-
-    // Change the whole set to another size.
-    const resized = await request(app.getHttpServer())
-      .patch(
-        `${API_V1_BASE_PATH}/orders/manage/${orderId}/combos/${group.id}/selections`,
-      )
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .send({
-        expectedVariantIds: oneColor.map(({ variantId }) => variantId),
-        selections: combo.differentSizeSelections,
-      })
-      .expect(200);
-    expect(resized.body.totalBdt).toBe(before.body.totalBdt);
-    expect(resized.body.codAmountDueBdt).toBe(before.body.codAmountDueBdt);
-    for (const { variantId } of [...combo.componentSelections, ...oneColor]) {
+    const resizedItems = structuredClone(items);
+    resizedItems.combos[0]!.selections = combo.differentSizeSelections;
+    const resized = await saveItems(
+      before,
+      resizedItems,
+      before.totalBdt,
+    ).expect(200);
+    for (const { variantId } of combo.componentSelections) {
       expect((await stockFor(variantId)).quantityReserved).toBe(0);
     }
     for (const { variantId } of combo.differentSizeSelections) {
       expect((await stockFor(variantId)).quantityReserved).toBe(1);
     }
-    const lines = await database.db
-      .select()
-      .from(customerOrderLine)
-      .where(eq(customerOrderLine.orderId, orderId));
-    expect(lines.map(({ variantId }) => variantId).sort()).toEqual(
-      combo.differentSizeSelections.map(({ variantId }) => variantId).sort(),
-    );
-    expect(lines.reduce((sum, line) => sum + line.grossAmountBdt, 0)).toBe(
-      combo.priceBdt,
-    );
-    expect(
-      lines.every(
-        (line) =>
-          (line.productSnapshot as { sizeLabel: string }).sizeLabel === "L",
+    const stale = await saveItems(before, items, before.totalBdt).expect(409);
+    expect(stale.body.errorCode).toBe("ORDER_ITEMS_CHANGED");
+
+    const doubledItems = orderItems(resized.body);
+    doubledItems.combos[0]!.quantity = 2;
+    const doubled = await saveItems(
+      resized.body,
+      doubledItems,
+      resized.body.totalBdt + combo.priceBdt,
+    ).expect(200);
+    expect(doubled.body.comboGroups[0].grossAmountBdt).toBe(combo.priceBdt * 2);
+    for (const { variantId } of combo.differentSizeSelections) {
+      expect((await stockFor(variantId)).quantityReserved).toBe(2);
+    }
+
+    const switchedItems = orderItems(doubled.body);
+    switchedItems.combos[0] = {
+      lineId: switchedItems.combos[0]!.lineId,
+      productId: otherCombo.productId,
+      comboRevision: fixed.body.revision,
+      quantity: 1,
+      selections: comboSelectionsFor(
+        fixed.body.components,
+        otherCombo.variants,
       ),
-    ).toBe(true);
+    };
+    const switched = await saveItems(
+      doubled.body,
+      switchedItems,
+      before.totalBdt - combo.priceBdt + otherCombo.priceBdt,
+    ).expect(200);
+    expect(switched.body.comboGroups).toHaveLength(1);
+    expect(switched.body.comboGroups[0]).toMatchObject({
+      productId: otherCombo.productId,
+      selectionMode: "fixed_combo",
+      quantity: 1,
+    });
+    expect(switched.body.lines).toHaveLength(3);
+    for (const { variantId } of combo.differentSizeSelections) {
+      expect((await stockFor(variantId)).quantityReserved).toBe(0);
+    }
+    for (const variantId of otherCombo.variantIds) {
+      expect((await stockFor(variantId)).quantityReserved).toBe(1);
+    }
   });
 
-  it("partially releases a repeated combo variant and blocks combo edits after a Pathao claim", async () => {
-    const combo = await createComboFixture(3, 3, "mix_sizes_and_colors");
-    const first = combo.componentSelections[0]!;
-    const repeated = [first, first, combo.componentSelections[1]!];
-    const orderId = await createManualComboOrder(combo, repeated);
-    expect((await stockFor(first.variantId)).quantityReserved).toBe(2);
-    const detail = await request(app.getHttpServer())
-      .get(`${API_V1_BASE_PATH}/orders/manage/${orderId}`)
-      .set("Cookie", staff.cookie)
-      .expect(200);
-    const groupId = detail.body.comboGroups[0].id as string;
+  it("adds and removes single items and combos on the same Order", async () => {
+    const combo = await createComboFixture(2, 3, "mix_sizes_and_colors");
+    const shared = combo.componentSelections[0]!.variantId;
+    const sharedPriceBdt = combo.variants.find(
+      ({ id }) => id === shared,
+    )!.priceBdt!;
+    const orderId = await createManualComboOrder(
+      combo,
+      combo.componentSelections,
+    );
+    const before = await managedOrder(orderId);
+    const single = await createVariant(3, 400);
 
-    const next = [first, combo.componentSelections[2]!, repeated[2]!];
-    await request(app.getHttpServer())
-      .patch(
-        `${API_V1_BASE_PATH}/orders/manage/${orderId}/combos/${groupId}/selections`,
-      )
+    const addedItems = orderItems(before);
+    addedItems.lines.push(
+      { variantId: single, quantity: 2 },
+      { variantId: shared, quantity: 1 },
+    );
+    const added = await saveItems(
+      before,
+      addedItems,
+      before.totalBdt + 800 + sharedPriceBdt,
+    ).expect(200);
+    expect((await stockFor(single)).quantityReserved).toBe(2);
+    expect((await stockFor(shared)).quantityReserved).toBe(2);
+
+    const overstocked = orderItems(added.body);
+    overstocked.combos[0]!.quantity = 2;
+    await saveItems(
+      added.body,
+      overstocked,
+      added.body.totalBdt + combo.priceBdt,
+    ).expect(409);
+    expect((await stockFor(shared)).quantityReserved).toBe(2);
+
+    const withoutCombo = await saveItems(
+      added.body,
+      { ...orderItems(added.body), combos: [] },
+      added.body.totalBdt - combo.priceBdt,
+    ).expect(200);
+    expect(withoutCombo.body.comboGroups).toHaveLength(0);
+    expect(withoutCombo.body.lines).toHaveLength(2);
+    expect((await stockFor(shared)).quantityReserved).toBe(1);
+
+    const comboAgain = orderItems(withoutCombo.body);
+    comboAgain.lines = [];
+    comboAgain.combos = [
+      {
+        lineId: before.comboGroups[0].id,
+        productId: combo.productId,
+        comboRevision: 1,
+        quantity: 1,
+        selections: combo.redSelections,
+      },
+    ];
+    const restored = await saveItems(
+      withoutCombo.body,
+      comboAgain,
+      before.totalBdt,
+    ).expect(200);
+    expect(restored.body.lines).toHaveLength(3);
+    expect((await stockFor(single)).quantityReserved).toBe(0);
+    expect((await stockFor(shared)).quantityReserved).toBe(0);
+  });
+
+  it("keeps an Order editable after its saved products leave the catalog", async () => {
+    const combo = await createComboFixture(2, 3, "mix_sizes_and_colors");
+    const orderId = await createManualComboOrder(
+      combo,
+      combo.componentSelections,
+    );
+    const single = await createVariant(3, 400);
+    const before = await managedOrder(orderId);
+    const items = orderItems(before);
+    items.lines.push({ variantId: single, quantity: 2 });
+    const added = await saveItems(before, items, before.totalBdt + 800).expect(
+      200,
+    );
+    await database.db
+      .update(catalogProduct)
+      .set({ isPublished: false })
+      .where(eq(catalogProduct.id, combo.productId));
+    await database.db
+      .update(catalogProductVariant)
+      .set({ isActive: false })
+      .where(eq(catalogProductVariant.id, single));
+
+    const increase = orderItems(added.body);
+    increase.lines[0]!.quantity = 3;
+    const blocked = await saveItems(
+      added.body,
+      increase,
+      added.body.totalBdt + 400,
+    ).expect(422);
+    expect(blocked.body.errorCode).toBe("ORDER_ITEM_VARIANT_UNAVAILABLE");
+
+    const decrease = orderItems(added.body);
+    decrease.lines[0]!.quantity = 1;
+    const reduced = await saveItems(
+      added.body,
+      decrease,
+      added.body.totalBdt - 400,
+    ).expect(200);
+    expect(reduced.body.comboGroups).toHaveLength(1);
+    expect((await stockFor(single)).quantityReserved).toBe(1);
+  });
+
+  it("blocks item edits after a Pathao claim and when a discount would exceed the items", async () => {
+    const combo = await createComboFixture(3, 3, "mix_sizes_and_colors");
+    const orderId = await createManualComboOrder(
+      combo,
+      combo.componentSelections,
+    );
+    const single = await createVariant(2, 100);
+    const before = await managedOrder(orderId);
+    const discounted = await request(app.getHttpServer())
+      .patch(`${API_V1_BASE_PATH}/orders/manage/${orderId}/discount`)
       .set("Origin", origin)
       .set("Cookie", staff.cookie)
       .send({
-        expectedVariantIds: repeated.map(({ variantId }) => variantId),
-        selections: next,
+        manualDiscountBdt: 500,
+        expectedManualDiscountBdt: 0,
+        reason: "Loyal customer",
       })
       .expect(200);
-    expect((await stockFor(first.variantId)).quantityReserved).toBe(1);
-    expect(
-      (await stockFor(combo.componentSelections[2]!.variantId))
-        .quantityReserved,
-    ).toBe(1);
+    const cheaper = await saveItems(
+      discounted.body,
+      { lines: [{ variantId: single, quantity: 1 }], combos: [] },
+      before.totalBdt,
+    ).expect(409);
+    expect(cheaper.body.errorCode).toBe("ORDER_DISCOUNT_EXCEEDS_MERCHANDISE");
+    const wrongTotal = await saveItems(
+      discounted.body,
+      {
+        ...orderItems(discounted.body),
+        lines: [{ variantId: single, quantity: 1 }],
+      },
+      discounted.body.totalBdt,
+    ).expect(409);
+    expect(wrongTotal.body.errorCode).toBe("ORDER_ITEMS_TOTAL_CHANGED");
+    expect((await stockFor(single)).quantityReserved).toBe(0);
 
     await database.db.insert(orderPathaoBookingClaim).values({
       orderId,
@@ -2270,23 +2382,16 @@ describe("COD Orders and checkout", () => {
       requestFingerprint: "a".repeat(64),
       status: "booked",
     });
-    const booked = await request(app.getHttpServer())
-      .get(`${API_V1_BASE_PATH}/orders/manage/${orderId}`)
-      .set("Cookie", staff.cookie)
-      .expect(200);
-    expect(booked.body.canEditCombos).toBe(false);
-    await request(app.getHttpServer())
-      .patch(
-        `${API_V1_BASE_PATH}/orders/manage/${orderId}/combos/${groupId}/selections`,
-      )
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .send({
-        expectedVariantIds: next.map(({ variantId }) => variantId),
-        selections: repeated,
-      })
-      .expect(409);
-    expect((await stockFor(first.variantId)).quantityReserved).toBe(1);
+    const booked = await managedOrder(orderId);
+    expect(booked.canEditItems).toBe(false);
+    const blocked = await saveItems(
+      booked,
+      orderItems(booked),
+      booked.totalBdt,
+    ).expect(409);
+    expect(blocked.body.errorCode).toBe(
+      "ORDER_PATHAO_BOOKING_BLOCKS_ITEM_EDIT",
+    );
   });
 
   it("prices a combo once, reserves its real variants, and charges accepted partial items individually", async () => {
@@ -3920,30 +4025,19 @@ describe("COD Orders and checkout", () => {
   it("adds a zero-priced catalog item to a pending Order and reserves its stock", async () => {
     const fixture = await createGuestOrder(4);
     const freeVariantId = await createVariant(3, 0);
-    const before = await request(app.getHttpServer())
-      .get(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}`)
-      .set("Cookie", staff.cookie)
-      .expect(200);
-
-    expect(before.body.canEditItems).toBe(true);
-    const response = await request(app.getHttpServer())
-      .patch(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}/items`)
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .send({
-        variantId: freeVariantId,
-        quantity: 1,
-        expectedQuantity: 0,
-        expectedUnitPriceBdt: 0,
-      })
-      .expect(200);
+    const before = await managedOrder(fixture.id);
+    const items = orderItems(before);
+    items.lines.push({ variantId: freeVariantId, quantity: 1 });
+    const response = await saveItems(before, items, before.totalBdt).expect(
+      200,
+    );
 
     expect(response.body).toMatchObject({
       status: "pending",
       canEditItems: true,
-      merchandiseGrossBdt: before.body.merchandiseGrossBdt,
-      totalBdt: before.body.totalBdt,
-      codAmountDueBdt: before.body.codAmountDueBdt,
+      merchandiseGrossBdt: before.merchandiseGrossBdt,
+      totalBdt: before.totalBdt,
+      codAmountDueBdt: before.codAmountDueBdt,
     });
     expect(response.body.lines).toEqual(
       expect.arrayContaining([
@@ -4111,170 +4205,78 @@ describe("COD Orders and checkout", () => {
   it("removes an Order line, releases its stock, updates COD, and preserves an audit snapshot", async () => {
     const fixture = await createGuestOrder(4);
     const removedVariantId = await createVariant(2, 500);
-    const before = await request(app.getHttpServer())
-      .get(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}`)
-      .set("Cookie", staff.cookie)
-      .expect(200);
-    expect(before.body.canEditItems).toBe(true);
-    const added = await request(app.getHttpServer())
-      .patch(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}/items`)
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .send({
-        variantId: removedVariantId,
-        quantity: 1,
-        expectedQuantity: 0,
-        expectedUnitPriceBdt: 500,
-      })
-      .expect(200);
+    const before = await managedOrder(fixture.id);
+    const items = orderItems(before);
+    items.lines.push({ variantId: removedVariantId, quantity: 1 });
+    const added = await saveItems(before, items, before.totalBdt + 500).expect(
+      200,
+    );
     expect((await stockFor(removedVariantId)).quantityReserved).toBe(1);
 
-    const removedLine = added.body.lines.find(
-      (line: { variantId: string }) => line.variantId === removedVariantId,
-    ) as { quantity: number; grossAmountBdt: number };
-    const response = await request(app.getHttpServer())
-      .delete(
-        `${API_V1_BASE_PATH}/orders/manage/${fixture.id}/items/${removedVariantId}`,
-      )
-      .query({ expectedQuantity: removedLine.quantity })
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .expect(200);
-
-    expect(response.body.lines).toHaveLength(1);
-    expect(response.body.lines[0].variantId).toBe(fixture.variantId);
-    expect(response.body.merchandiseGrossBdt).toBe(
-      added.body.merchandiseGrossBdt - removedLine.grossAmountBdt,
-    );
-    expect(response.body.totalBdt).toBe(
-      added.body.totalBdt - removedLine.grossAmountBdt,
-    );
-    expect(response.body.codAmountDueBdt).toBe(response.body.totalBdt);
+    const removed = await saveItems(
+      added.body,
+      orderItems(before),
+      before.totalBdt,
+    ).expect(200);
+    expect(removed.body.lines).toHaveLength(1);
+    expect(removed.body.codAmountDueBdt).toBe(before.totalBdt);
     expect((await stockFor(removedVariantId)).quantityReserved).toBe(0);
     expect((await stockFor(fixture.variantId)).quantityReserved).toBe(1);
 
-    const [removalAudit] = await database.db
+    const audits = await database.db
       .select({ metadata: auditEvent.metadata })
       .from(auditEvent)
       .where(
         and(
           eq(auditEvent.subjectId, fixture.id),
-          eq(auditEvent.eventType, "commerce.cod_order_item_removed"),
+          eq(auditEvent.eventType, "commerce.cod_order_items_updated"),
         ),
-      );
-    expect(removalAudit?.metadata).toMatchObject({
-      removedItem: {
-        variantId: removedVariantId,
-        quantity: removedLine.quantity,
-        grossAmountBdt: removedLine.grossAmountBdt,
-      },
-    });
-
-    await request(app.getHttpServer())
-      .delete(
-        `${API_V1_BASE_PATH}/orders/manage/${fixture.id}/items/${removedVariantId}`,
       )
-      .query({ expectedQuantity: removedLine.quantity })
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .expect(409);
-    expect((await stockFor(removedVariantId)).quantityReserved).toBe(0);
-    expect(before.body.lines).toHaveLength(1);
+      .orderBy(auditEvent.occurredAt);
+    expect(audits).toHaveLength(2);
+    expect(audits[1]!.metadata).toMatchObject({
+      previousItems: expect.arrayContaining([
+        expect.objectContaining({
+          variantId: removedVariantId,
+          quantity: 1,
+          grossAmountBdt: 500,
+        }),
+      ]),
+    });
   });
 
-  it("prevents removing the final item or changing items after a Pathao booking claim", async () => {
+  it("raises and lowers the only Order line at its saved price but never empties the Order", async () => {
     const fixture = await createGuestOrder(4);
-    const current = await request(app.getHttpServer())
-      .get(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}`)
-      .set("Cookie", staff.cookie)
-      .expect(200);
-
-    await request(app.getHttpServer())
-      .delete(
-        `${API_V1_BASE_PATH}/orders/manage/${fixture.id}/items/${fixture.variantId}`,
-      )
-      .query({ expectedQuantity: current.body.lines[0].quantity })
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .expect(409);
-    expect((await stockFor(fixture.variantId)).quantityReserved).toBe(1);
-
-    await confirmOrder(fixture.id);
-    await database.db.insert(orderPathaoBookingClaim).values({
-      orderId: fixture.id,
-      commandId: randomUUID(),
-      requestFingerprint: "a".repeat(64),
-      status: "booked",
-    });
-    const booked = await request(app.getHttpServer())
-      .get(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}`)
-      .set("Cookie", staff.cookie)
-      .expect(200);
-    expect(booked.body.canEditItems).toBe(false);
-
-    await request(app.getHttpServer())
-      .delete(
-        `${API_V1_BASE_PATH}/orders/manage/${fixture.id}/items/${fixture.variantId}`,
-      )
-      .query({ expectedQuantity: 1 })
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .expect(409);
-    expect((await stockFor(fixture.variantId)).quantityReserved).toBe(1);
-  });
-
-  it("increases an existing Order line at its saved price and rejects a stale quantity", async () => {
-    const fixture = await createGuestOrder(4);
-    const before = await request(app.getHttpServer())
-      .get(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}`)
-      .set("Cookie", staff.cookie)
-      .expect(200);
-    const savedLine = before.body.lines.find(
-      (line: { variantId: string }) => line.variantId === fixture.variantId,
-    ) as { quantity: number; unitPriceBdt: number; grossAmountBdt: number };
-
+    const before = await managedOrder(fixture.id);
+    const unitPriceBdt = before.lines[0].unitPriceBdt as number;
     await database.db
       .update(catalogProductVariant)
-      .set({ priceBdt: savedLine.unitPriceBdt + 100 })
+      .set({ priceBdt: unitPriceBdt + 100 })
       .where(eq(catalogProductVariant.id, fixture.variantId));
 
-    const response = await request(app.getHttpServer())
-      .patch(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}/items`)
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .send({
-        variantId: fixture.variantId,
-        quantity: 1,
-        expectedQuantity: savedLine.quantity,
-        expectedUnitPriceBdt: savedLine.unitPriceBdt,
-      })
-      .expect(200);
+    const raised = await saveItems(
+      before,
+      { lines: [{ variantId: fixture.variantId, quantity: 3 }], combos: [] },
+      before.totalBdt + unitPriceBdt * 2,
+    ).expect(200);
+    expect(raised.body.lines[0]).toMatchObject({ quantity: 3, unitPriceBdt });
+    expect((await stockFor(fixture.variantId)).quantityReserved).toBe(3);
 
-    const updatedLine = response.body.lines.find(
-      (line: { variantId: string }) => line.variantId === fixture.variantId,
-    );
-    expect(updatedLine).toMatchObject({
-      quantity: 2,
-      unitPriceBdt: savedLine.unitPriceBdt,
-      grossAmountBdt: savedLine.grossAmountBdt * 2,
-    });
-    expect(response.body.merchandiseGrossBdt).toBe(
-      before.body.merchandiseGrossBdt + savedLine.unitPriceBdt,
-    );
-    expect((await stockFor(fixture.variantId)).quantityReserved).toBe(2);
+    const lowered = await saveItems(
+      raised.body,
+      orderItems(before),
+      before.totalBdt,
+    ).expect(200);
+    expect(lowered.body.lines[0]).toMatchObject({ quantity: 1, unitPriceBdt });
+    expect((await stockFor(fixture.variantId)).quantityReserved).toBe(1);
 
-    await request(app.getHttpServer())
-      .patch(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}/items`)
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .send({
-        variantId: fixture.variantId,
-        quantity: 1,
-        expectedQuantity: savedLine.quantity,
-        expectedUnitPriceBdt: savedLine.unitPriceBdt,
-      })
-      .expect(409);
-    expect((await stockFor(fixture.variantId)).quantityReserved).toBe(2);
+    const empty = await saveItems(
+      lowered.body,
+      { lines: [], combos: [] },
+      before.totalBdt,
+    ).expect(409);
+    expect(empty.body.errorCode).toBe("ORDER_LAST_ITEM");
+    expect((await stockFor(fixture.variantId)).quantityReserved).toBe(1);
   });
 
   it("rejects zero-priced item changes that do not match the held reservation", async () => {
@@ -5234,17 +5236,12 @@ describe("COD Orders and checkout", () => {
     if (!order)
       throw new Error("Pathao cancellation Order fixture is missing.");
     const addedVariantId = await createVariant(2, 500);
-    await request(app.getHttpServer())
-      .patch(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}/items`)
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .send({
-        variantId: addedVariantId,
-        quantity: 1,
-        expectedQuantity: 0,
-        expectedUnitPriceBdt: 500,
-      })
-      .expect(200);
+    const before = await managedOrder(fixture.id);
+    const items = orderItems(before);
+    items.lines.push({ variantId: addedVariantId, quantity: 1 });
+    const added = await saveItems(before, items, before.totalBdt + 500).expect(
+      200,
+    );
 
     const provider = mockPathaoApi({ orderReference: order.reference });
     const managementPath = `${API_V1_BASE_PATH}/delivery/pathao/manage/orders/${fixture.id}`;
@@ -5257,14 +5254,9 @@ describe("COD Orders and checkout", () => {
       .expect(201);
     const firstConsignmentId = firstBooking.body.consignmentId as string;
 
-    await request(app.getHttpServer())
-      .delete(
-        `${API_V1_BASE_PATH}/orders/manage/${fixture.id}/items/${addedVariantId}`,
-      )
-      .query({ expectedQuantity: 1 })
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .expect(409);
+    await saveItems(added.body, orderItems(before), before.totalBdt).expect(
+      409,
+    );
 
     provider.state.infoStatus = "pickup-cancelled";
     const cancelled = await request(app.getHttpServer())
@@ -5279,14 +5271,11 @@ describe("COD Orders and checkout", () => {
       consignmentId: firstConsignmentId,
     });
 
-    const removal = await request(app.getHttpServer())
-      .delete(
-        `${API_V1_BASE_PATH}/orders/manage/${fixture.id}/items/${addedVariantId}`,
-      )
-      .query({ expectedQuantity: 1 })
-      .set("Origin", origin)
-      .set("Cookie", staff.cookie)
-      .expect(200);
+    const removal = await saveItems(
+      await managedOrder(fixture.id),
+      orderItems(before),
+      before.totalBdt,
+    ).expect(200);
     expect(removal.body.lines).toHaveLength(1);
     expect((await stockFor(addedVariantId)).quantityReserved).toBe(0);
 

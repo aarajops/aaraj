@@ -33,7 +33,10 @@ import {
   type PurchasableCatalogVariant,
   type PurchasableCatalogCombo,
 } from "../catalog/catalog-cart.port.js";
-import { assertComboSelections } from "../catalog/catalog-combo.helpers.js";
+import {
+  allocateComboUnitPrices,
+  assertComboSelections,
+} from "../catalog/catalog-combo.helpers.js";
 import { Inject } from "@nestjs/common";
 import { DatabaseService } from "../platform/database/database.service.js";
 import type { AuditTransaction } from "../platform/audit/audit.types.js";
@@ -373,16 +376,12 @@ export class QuoteService {
         grossAmountBdt: groupGrossAmountBdt,
         selections: selectedComponents,
       });
-      const baseAllocation = Math.floor(
-        current.priceBdt / selectedComponents.length,
+      const unitPrices = allocateComboUnitPrices(
+        current.priceBdt,
+        selectedComponents.length,
       );
-      let allocated = 0;
       for (const [index, selected] of selectedComponents.entries()) {
-        const allocation =
-          index === selectedComponents.length - 1
-            ? current.priceBdt - allocated
-            : baseAllocation;
-        allocated += allocation;
+        const allocation = unitPrices[index]!;
         comboComponentLines.push({
           variantId: selected.variantId,
           selectionIndex: selected.selectionIndex,

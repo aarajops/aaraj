@@ -20,12 +20,52 @@ const ManualOrderComboSchema = z.strictObject({
   selections: CatalogComboSelectionsSchema,
 });
 
+const orderItemsShape = {
+  lines: z.array(ManualOrderVariantSchema).max(MAX_CART_LINES),
+  combos: z.array(ManualOrderComboSchema).max(MAX_CART_LINES),
+};
+
+function checkOrderItems({
+  value,
+  issues,
+}: z.core.ParsePayload<z.infer<z.ZodObject<typeof orderItemsShape>>>): void {
+  if (value.lines.length + value.combos.length > MAX_CART_LINES) {
+    issues.push({
+      code: "custom",
+      path: ["combos"],
+      message: `An Order can contain at most ${MAX_CART_LINES} item groups.`,
+      input: value.combos,
+    });
+  }
+  if (
+    new Set(value.lines.map(({ variantId }) => variantId)).size !==
+    value.lines.length
+  ) {
+    issues.push({
+      code: "custom",
+      path: ["lines"],
+      message: "Combine quantities for each variant into one Order line.",
+      input: value.lines,
+    });
+  }
+  if (
+    new Set(value.combos.map(({ lineId }) => lineId)).size !==
+    value.combos.length
+  ) {
+    issues.push({
+      code: "custom",
+      path: ["combos"],
+      message: "Each combo Order line must have a unique ID.",
+      input: value.combos,
+    });
+  }
+}
+
 export const ManualOrderInputSchema = z
   .strictObject({
     customerId: z.string().trim().min(1).max(128).nullable(),
     address: CheckoutAddressInputSchema,
-    lines: z.array(ManualOrderVariantSchema).max(MAX_CART_LINES),
-    combos: z.array(ManualOrderComboSchema).max(MAX_CART_LINES),
+    ...orderItemsShape,
     manualDiscountBdt: z
       .number()
       .int()
@@ -33,39 +73,17 @@ export const ManualOrderInputSchema = z
       .max(Number.MAX_SAFE_INTEGER)
       .default(0),
   })
-  .check(({ value, issues }) => {
-    if (value.lines.length + value.combos.length > MAX_CART_LINES) {
-      issues.push({
-        code: "custom",
-        path: ["combos"],
-        message: `An Order can contain at most ${MAX_CART_LINES} item groups.`,
-        input: value.combos,
-      });
-    }
-    if (
-      new Set(value.lines.map(({ variantId }) => variantId)).size !==
-      value.lines.length
-    ) {
-      issues.push({
-        code: "custom",
-        path: ["lines"],
-        message: "Combine quantities for each variant into one Order line.",
-        input: value.lines,
-      });
-    }
-    if (
-      new Set(value.combos.map(({ lineId }) => lineId)).size !==
-      value.combos.length
-    ) {
-      issues.push({
-        code: "custom",
-        path: ["combos"],
-        message: "Each combo Order line must have a unique ID.",
-        input: value.combos,
-      });
-    }
-  });
+  .check(checkOrderItems);
 export type ManualOrderInput = z.infer<typeof ManualOrderInputSchema>;
+
+export const OrderItemsUpdateInputSchema = z
+  .strictObject({
+    ...orderItemsShape,
+    expectedUpdatedAt: z.iso.datetime().nullable(),
+    expectedTotalBdt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  })
+  .check(checkOrderItems);
+export type OrderItemsUpdateInput = z.infer<typeof OrderItemsUpdateInputSchema>;
 
 export const ManualOrderPreviewSchema = z.strictObject({
   lines: AuthoritativeQuoteSchema.shape.lines,

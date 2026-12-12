@@ -492,8 +492,8 @@ test("manual order edits a combo's items across sizes before previewing", async 
   });
 
   await openManualComboPicker(page);
-  await chooseSelectOption(page, "Item 1", "Black · M");
-  await chooseSelectOption(page, "Item 2", "Grey · M");
+  await chooseSelectOption(page, "Item 1", /^Black · M/);
+  await chooseSelectOption(page, "Item 2", /^Grey · M/);
   await page.getByRole("button", { name: /^Add combo/ }).click();
   await expect(page.getByText("Hoodie · Grey · M")).toBeVisible();
 
@@ -503,7 +503,7 @@ test("manual order edits a combo's items across sizes before previewing", async 
   await expect(page.getByLabel("Item 2", { exact: true })).toHaveText(
     /Hoodie · Grey · M/,
   );
-  await chooseSelectOption(page, "Item 2", "Grey · L");
+  await chooseSelectOption(page, "Item 2", /^Grey · L/);
   await page.getByRole("button", { name: /^Update combo/ }).click();
   await expect(page.getByText("Hoodie · Grey · L")).toBeVisible();
   await expect(page.getByText("Hoodie · Grey · M")).toHaveCount(0);
@@ -541,59 +541,160 @@ test("manual order matches combo sizes regardless of letter case", async ({
   ]);
 
   await openManualComboPicker(page);
-  await chooseSelectOption(page, "Item 1", "Black · M");
+  await chooseSelectOption(page, "Size", "M");
+  await chooseSelectOption(page, "Item 1", /^Black · M/);
   await page.getByLabel("Item 2", { exact: true }).click();
-  await expect(page.getByRole("option", { name: "Grey · L" })).toHaveCount(0);
-  await page.getByRole("option", { name: "Grey · m", exact: true }).click();
+  await expect(page.getByRole("option", { name: /^Grey · L/ })).toHaveCount(0);
+  await page.getByRole("option", { name: /^Grey · m/ }).click();
   await page.getByRole("button", { name: /^Add combo/ }).click();
   await expect(page.getByText("Hoodie · Grey · m")).toBeVisible();
 });
 
-test("order combo editor searches items before saving a swap", async ({
-  page,
-  context,
-  baseURL,
-}) => {
-  await signInAsStaff(context, baseURL);
-  const orderId = "00000000-0000-4000-8000-000000000001";
-  const groupId = "00000000-0000-4000-8000-000000000401";
-  const comboId = "00000000-0000-4000-8000-000000000402";
-  const jacketComponentId = "00000000-0000-4000-8000-000000000403";
-  const hoodieComponentId = "00000000-0000-4000-8000-000000000404";
-  const jacketBlack = "00000000-0000-4000-8000-000000000405";
-  const hoodieGrey = "00000000-0000-4000-8000-000000000406";
-  const hoodieOlive = "00000000-0000-4000-8000-000000000407";
-  const selection = (
-    componentId: string,
-    selectionIndex: number,
-    variantId: string,
-    productName: string,
-    color: string,
-  ) => ({
-    componentId,
-    selectionIndex,
-    variantId,
-    productName,
-    color,
-    sizeLabel: "M",
-    unitPriceBdt: 900,
-    compareAtPriceBdt: null,
-  });
-  const option = (variantId: string, color: string) => ({
-    variantId,
-    color,
-    sizeLabel: "M",
-    price: { amountBdt: 900 },
+const sheetOrderId = "00000000-0000-4000-8000-000000000001";
+const sheetGroupId = "00000000-0000-4000-8000-000000000401";
+const sheetProducts = {
+  ashCoffee: "00000000-0000-4000-8000-000000000410",
+  coffeeAsh: "00000000-0000-4000-8000-000000000420",
+  shirt: "00000000-0000-4000-8000-000000000430",
+};
+const shirtVariantId = "00000000-0000-4000-8000-000000000431";
+
+function sheetCombo(
+  productId: string,
+  name: string,
+  priceBdt: number,
+  colors: [string, string],
+  availableQuantity: number,
+) {
+  const id = (suffix: number) => `${productId.slice(0, -1)}${suffix}`;
+  return {
+    id: productId,
+    name,
+    priceBdt,
+    components: ["Sweatshirt", "Jacket"].map((productName, index) => ({
+      id: id(index + 1),
+      productId: id(index + 3),
+      productName,
+      fixedColor: colors[index]!,
+      variants: ["M", "L"].map((sizeLabel, sizeIndex) => ({
+        variantId: id(5 + index * 2 + sizeIndex),
+        color: colors[index]!,
+        sizeLabel,
+        price: { amountBdt: 1000 },
+        compareAtPrice: null,
+        inStock: availableQuantity > 0,
+        availableQuantity,
+      })),
+    })),
+  };
+}
+
+const ashCoffee = sheetCombo(
+  sheetProducts.ashCoffee,
+  "Combo Ash & Coffee",
+  1680,
+  ["Ash", "Coffee"],
+  0,
+);
+const coffeeAsh = sheetCombo(
+  sheetProducts.coffeeAsh,
+  "Combo Coffee & Ash",
+  1780,
+  ["Coffee", "Ash"],
+  3,
+);
+
+async function openOrderItemsEditor(page: Page) {
+  const timestamp = "2026-10-08T12:00:00.000Z";
+  const products = [
+    { ...ashCoffee, productType: "combo" },
+    { ...coffeeAsh, productType: "combo" },
+    {
+      id: sheetProducts.shirt,
+      name: "Combo Extra Shirt",
+      priceBdt: 500,
+      productType: "single",
+      components: null,
+    },
+  ].map(({ components, priceBdt, ...product }) => ({
+    ...product,
+    components,
+    slug: `sheet-${product.id.slice(-3)}`,
+    description: null,
+    audience: "unisex",
+    category: null,
+    fit: null,
+    fabricComposition: null,
+    careInstructions: null,
+    sizeGuideId: null,
+    price: { amountBdt: priceBdt },
     compareAtPrice: null,
-    inStock: true,
-    availableQuantity: 5,
+    isPublished: true,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }));
+  await page.route("**/api/v1/catalog/products/manage**", async (route) => {
+    const url = new URL(route.request().url());
+    const found = products.find(({ id }) => url.pathname.endsWith(id));
+    const { components, ...product } = found ?? products[0]!;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(
+        found
+          ? {
+              ...product,
+              editRevision: 1,
+              sizeGuide: null,
+              variants: components
+                ? []
+                : [
+                    {
+                      id: shirtVariantId,
+                      color: "White",
+                      sizeLabel: "M",
+                      price: { amountBdt: 500 },
+                      compareAtPrice: null,
+                      sku: "SHEET-SHIRT",
+                      isActive: true,
+                    },
+                  ],
+              combo: components && {
+                selectionMode: "fixed_combo",
+                price: product.price,
+                compareAtPrice: null,
+                itemCount: 2,
+                revision: 1,
+                components,
+              },
+            }
+          : {
+              products: products.map((item) => ({
+                ...item,
+                components: undefined,
+                thumbnail: null,
+              })),
+              limit: 10,
+              offset: 0,
+              hasMore: false,
+              nextOffset: null,
+            },
+      ),
+    });
   });
-  const selections = [
-    selection(jacketComponentId, 0, jacketBlack, "Jacket", "Black"),
-    selection(hoodieComponentId, 1, hoodieGrey, "Hoodie", "Grey"),
-  ];
+
+  const selections = ashCoffee.components.map((component, selectionIndex) => ({
+    componentId: component.id,
+    selectionIndex,
+    variantId: component.variants[0]!.variantId,
+    productName: component.productName,
+    color: component.fixedColor,
+    sizeLabel: "M",
+    unitPriceBdt: 1000,
+    compareAtPriceBdt: null,
+  }));
   const order = {
-    id: orderId,
+    id: sheetOrderId,
     reference: "ORD-026-00001",
     currency: "BDT",
     status: "pending",
@@ -602,39 +703,40 @@ test("order combo editor searches items before saving a swap", async ({
     collectedAmountBdt: null,
     fulfillmentStatus: "not_started",
     courierHandoff: null,
-    lines: selections.map((item) => ({
+    lines: selections.map((item, index) => ({
       variantId: item.variantId,
+      productId: ashCoffee.components[index]!.productId,
       selectionIndex: item.selectionIndex,
-      comboGroupId: groupId,
+      comboGroupId: sheetGroupId,
       acceptedQuantity: null,
       productName: item.productName,
       color: item.color,
       sizeLabel: item.sizeLabel,
       quantity: 1,
-      unitPriceBdt: 900,
+      unitPriceBdt: 840,
       compareAtPriceBdt: null,
-      grossAmountBdt: 900,
+      grossAmountBdt: 840,
     })),
-    merchandiseGrossBdt: 1800,
-    manualDiscountBdt: 0,
+    merchandiseGrossBdt: 1680,
+    manualDiscountBdt: 100,
     delivery: {
       tariffVersion: "E2E_TARIFF",
       effectiveFrom: "2026-01-01",
       zone: "inside_dhaka",
       grossAmountBdt: 120,
     },
-    totalBdt: 1920,
-    codAmountDueBdt: 1920,
+    totalBdt: 1700,
+    codAmountDueBdt: 1700,
     comboGroups: [
       {
-        id: groupId,
-        productId: comboId,
+        id: sheetGroupId,
+        productId: ashCoffee.id,
         comboRevision: 1,
-        comboName: "Search E2E Combo",
-        selectionMode: "mix_sizes_and_colors",
+        comboName: ashCoffee.name,
+        selectionMode: "fixed_combo",
         quantity: 1,
-        unitPriceBdt: 1800,
-        grossAmountBdt: 1800,
+        unitPriceBdt: 1680,
+        grossAmountBdt: 1680,
         deliveryOutcome: "pending",
         outcomeReason: null,
         acceptedComponents: [],
@@ -659,67 +761,25 @@ test("order combo editor searches items before saving a swap", async ({
       postalCode: null,
       instructions: null,
     },
-    createdAt: "2026-10-08T12:00:00.000Z",
+    createdAt: timestamp,
     guestAccessExpiresAt: null,
     availableStatusActions: ["confirmed"],
-    canEditItems: false,
+    canEditItems: true,
     canEditDiscount: true,
-    canEditCombos: true,
+    updatedAt: timestamp,
   };
-  let selectionsRequest: Record<string, unknown> | null = null;
-
-  await page.route(`**/api/v1/orders/manage/${orderId}`, async (route) => {
-    await route.fulfill({
+  let saveRequest: unknown = null;
+  await page.route(`**/api/v1/orders/manage/${sheetOrderId}`, (route) =>
+    route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify(order),
-    });
-  });
-  await page.route(
-    `**/api/v1/orders/manage/${orderId}/combos/${groupId}/options`,
-    async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          groupId,
-          combo: {
-            selectionMode: "mix_sizes_and_colors",
-            price: { amountBdt: 1800 },
-            compareAtPrice: null,
-            itemCount: 2,
-            revision: 1,
-            components: [
-              {
-                id: jacketComponentId,
-                productId: "00000000-0000-4000-8000-000000000408",
-                productName: "Jacket",
-                fixedColor: null,
-                variants: [option(jacketBlack, "Black")],
-              },
-              {
-                id: hoodieComponentId,
-                productId: "00000000-0000-4000-8000-000000000409",
-                productName: "Hoodie",
-                fixedColor: null,
-                variants: [
-                  option(hoodieGrey, "Grey"),
-                  option(hoodieOlive, "Olive"),
-                ],
-              },
-            ],
-          },
-        }),
-      });
-    },
+    }),
   );
   await page.route(
-    `**/api/v1/orders/manage/${orderId}/combos/${groupId}/selections`,
+    `**/api/v1/orders/manage/${sheetOrderId}/items`,
     async (route) => {
-      selectionsRequest = route.request().postDataJSON() as Record<
-        string,
-        unknown
-      >;
+      saveRequest = route.request().postDataJSON();
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -733,30 +793,88 @@ test("order combo editor searches items before saving a swap", async ({
     .getByRole("table", { name: "Orders" })
     .getByRole("button", { name: "ORD-026-00001", exact: true })
     .click();
+  await page.getByRole("button", { name: "Edit items" }).click();
+  return { saveRequest: () => saveRequest, updatedAt: timestamp };
+}
+
+test("order sheet switches a fixed combo, changes quantity, and adds an item", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await signInAsStaff(context, baseURL);
+  const editor = await openOrderItemsEditor(page);
+
   await page
-    .getByRole("button", { name: "Change items in Search E2E Combo" })
+    .getByRole("button", { name: "Edit Combo Ash & Coffee combo" })
     .click();
-  await page.getByLabel("Item 2", { exact: true }).click();
-  const search = page.getByRole("combobox", { name: "Search items..." });
-  await search.fill("zzz");
-  await expect(page.getByText("No matching items.")).toBeVisible();
-  await search.fill("olive");
-  await expect(page.getByRole("option", { name: /Grey/ })).toHaveCount(0);
-  await page.getByRole("option", { name: /Olive/ }).click();
-  await expect(page.getByLabel("Item 2", { exact: true })).toHaveText(
-    /Hoodie · Olive · M/,
-  );
+  await expect(page.getByRole("button", { name: "Save items" })).toBeDisabled();
+  await page.getByRole("button", { name: "Change product" }).click();
+  const search = page.getByRole("searchbox", {
+    name: "Search published products",
+  });
+  await search.fill("combo");
+  await page.getByRole("button", { name: /Combo Coffee & Ash/ }).click();
+  await chooseSelectOption(page, "Size", "L");
+  await expect(page.getByText("Sweatshirt · Coffee · 3 left")).toBeVisible();
+  await page.getByLabel("Combo quantity").fill("2");
+  await page.getByRole("button", { name: "Update combo" }).click();
+
+  await search.fill("shirt");
+  await page.getByRole("button", { name: /Combo Extra Shirt/ }).click();
+  await chooseSelectOption(page, "Color and size", "White · M · ৳500");
+  await page.getByRole("button", { name: "Add item" }).click();
+  await expect(page.getByText("৳4,080")).toBeVisible();
   await page.getByRole("button", { name: "Save items" }).click();
 
-  await expect
-    .poll(() => selectionsRequest)
-    .toMatchObject({
-      expectedVariantIds: [jacketBlack, hoodieGrey],
-      selections: [
-        { componentId: jacketComponentId, variantId: jacketBlack },
-        { componentId: hoodieComponentId, variantId: hoodieOlive },
-      ],
-    });
+  await expect.poll(editor.saveRequest).toEqual({
+    lines: [{ variantId: shirtVariantId, quantity: 1 }],
+    combos: [
+      {
+        lineId: sheetGroupId,
+        productId: coffeeAsh.id,
+        comboRevision: 1,
+        quantity: 2,
+        selections: coffeeAsh.components.map((component) => ({
+          componentId: component.id,
+          variantId: component.variants[1]!.variantId,
+        })),
+      },
+    ],
+    expectedUpdatedAt: editor.updatedAt,
+    expectedTotalBdt: 4080,
+  });
+  await expect(page.getByRole("button", { name: "Edit items" })).toBeVisible();
+});
+
+test("order sheet reuses stock the order holds and never saves an empty order", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await signInAsStaff(context, baseURL);
+  await openOrderItemsEditor(page);
+
+  await page
+    .getByRole("button", { name: "Edit Combo Ash & Coffee combo" })
+    .click();
+  await expect(page.getByText("Jacket · Coffee · 1 left")).toBeVisible();
+  const update = page.getByRole("button", { name: "Update combo" });
+  await expect(update).toBeEnabled();
+  await chooseSelectOption(page, "Size", "L");
+  await expect(page.getByText("Jacket · Coffee · 0 left")).toBeVisible();
+  await expect(update).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel edit" }).click();
+
+  await page
+    .getByRole("button", { name: "Remove Combo Ash & Coffee combo" })
+    .click();
+  await expect(
+    page.getByText("Add at least one item, or cancel the order instead."),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save items" })).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByText("Sold as a complete set. · Qty 1")).toBeVisible();
 });
 
 test("Orders follows API pagination, search, empty, and error states", async ({

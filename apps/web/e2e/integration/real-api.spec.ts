@@ -1804,15 +1804,20 @@ test("catalog operator configures a product through to storefront visibility", a
       quantity: number;
       unitPriceBdt: number;
     };
-    const editResponse = await adminPage.request.patch(
+    const editResponse = await adminPage.request.put(
       `/api/v1/orders/manage/${createdOrderId}/items`,
       {
         headers: { Origin: "http://127.0.0.1:3180" },
         data: {
-          variantId: firstLine.variantId,
-          quantity: 1,
-          expectedQuantity: firstLine.quantity,
-          expectedUnitPriceBdt: firstLine.unitPriceBdt,
+          lines: details.lines.map(
+            (line: { variantId: string; quantity: number }, index: number) => ({
+              variantId: line.variantId,
+              quantity: line.quantity + (index === 0 ? 1 : 0),
+            }),
+          ),
+          combos: [],
+          expectedUpdatedAt: details.updatedAt,
+          expectedTotalBdt: details.totalBdt + firstLine.unitPriceBdt,
         },
       },
     );
