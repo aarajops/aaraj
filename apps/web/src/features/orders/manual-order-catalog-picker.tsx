@@ -27,7 +27,11 @@ export type ManualVariantLine = {
   quantity: number;
 };
 
-type ManualComboLine = ManualOrderInput["combos"][number];
+export type ManualComboLine = ManualOrderInput["combos"][number] & {
+  productName: string;
+  unitPriceBdt: number;
+  itemLabels: string[];
+};
 type ComboChoice = { componentId: string; variantId: string };
 type ComboOption = {
   componentId: string;
@@ -40,52 +44,59 @@ type ComboOption = {
 
 type ManualOrderCatalogPickerProps = {
   editingLine: ManualVariantLine | null;
+  editingCombo: ManualComboLine | null;
   existingVariantQuantities: Record<string, number>;
   lineLimitReached: boolean;
   onAddVariant: (line: ManualVariantLine) => void;
-  onAddCombo: (
-    line: ManualComboLine,
-    productName: string,
-    unitPriceBdt: number,
-  ) => void;
+  onAddCombo: (line: ManualComboLine) => void;
   onCancelEdit: () => void;
   onUpdateVariant: (previousVariantId: string, line: ManualVariantLine) => void;
+  onUpdateCombo: (line: ManualComboLine) => void;
 };
 
 export function ManualOrderCatalogPicker(props: ManualOrderCatalogPickerProps) {
   const key = props.editingLine
     ? `edit:${props.editingLine.variantId}:${props.editingLine.quantity}`
-    : "add";
+    : props.editingCombo
+      ? `edit-combo:${props.editingCombo.lineId}`
+      : "add";
   return <ManualOrderCatalogPickerContent key={key} {...props} />;
 }
 
 function ManualOrderCatalogPickerContent({
   editingLine,
+  editingCombo,
   existingVariantQuantities,
   lineLimitReached,
   onAddVariant,
   onAddCombo,
   onCancelEdit,
   onUpdateVariant,
+  onUpdateCombo,
 }: ManualOrderCatalogPickerProps) {
+  const editingProductId = editingLine?.productId ?? editingCombo?.productId;
   const [query, setQuery] = useState("");
   const [searchResults, setSearchResults] = useState<{
     query: string;
     products: Array<{ id: string; name: string; priceBdt: number | null }>;
   } | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(
-    editingLine?.productId ?? null,
+    editingProductId ?? null,
   );
   const [product, setProduct] = useState<CatalogManagedProductDetail | null>(
     null,
   );
-  const [loadingProduct, setLoadingProduct] = useState(Boolean(editingLine));
+  const [loadingProduct, setLoadingProduct] = useState(
+    Boolean(editingProductId),
+  );
   const [productError, setProductError] = useState(false);
   const [variantId, setVariantId] = useState(editingLine?.variantId ?? "");
   const [variantQuantity, setVariantQuantity] = useState(
     editingLine?.quantity ?? 1,
   );
-  const [comboQuantity, setComboQuantity] = useState(1);
+  const [comboQuantity, setComboQuantity] = useState(
+    editingCombo?.quantity ?? 1,
+  );
   const [comboChoices, setComboChoices] = useState<Array<ComboChoice | null>>(
     [],
   );
@@ -184,10 +195,10 @@ function ManualOrderCatalogPickerContent({
   }
 
   useEffect(() => {
-    if (!editingLine) return;
+    if (!editingProductId) return;
     const controller = new AbortController();
     request.current = controller;
-    void fetchManagedProductDetail(editingLine.productId, controller.signal)
+    void fetchManagedProductDetail(editingProductId, controller.signal)
       .then(async (response) => {
         if (!response.ok) throw new Error();
         const result = CatalogManagedProductDetailSchema.safeParse(
@@ -196,9 +207,16 @@ function ManualOrderCatalogPickerContent({
         if (!result.success) throw new Error();
         if (!controller.signal.aborted) {
           setProduct(result.data);
-          if (result.data.combo) {
+          const loadedCombo = result.data.combo;
+          if (loadedCombo) {
             setComboChoices(
-              Array.from({ length: result.data.combo.itemCount }, () => null),
+              editingCombo?.comboRevision === loadedCombo.revision &&
+                editingCombo.selections.length === loadedCombo.itemCount
+                ? editingCombo.selections.map(({ componentId, variantId }) => ({
+                    componentId,
+                    variantId,
+                  }))
+                : Array.from({ length: loadedCombo.itemCount }, () => null),
             );
           }
         }
@@ -215,7 +233,7 @@ function ManualOrderCatalogPickerContent({
         if (!controller.signal.aborted) setLoadingProduct(false);
       });
     return () => controller.abort();
-  }, [editingLine]);
+  }, [editingProductId, editingCombo]);
 
   const activeProduct = product?.id === selectedProductId ? product : null;
   const matchingResults =
@@ -257,9 +275,12 @@ function ManualOrderCatalogPickerContent({
 
   function comboOptionsForSlot(slot: number): ComboOption[] {
     if (!combo) return [];
-    const sameSizeChoice = resolvedComboChoices.find(
-      (choice, index) => choice && index !== slot,
-    );
+    const sameSizeChoice =
+      combo.selectionMode === "mix_sizes_and_colors"
+        ? undefined
+        : resolvedComboChoices.find(
+            (choice, index) => choice && index !== slot,
+          );
     const slotOptions =
       combo.selectionMode === "fixed_combo"
         ? comboOptions.filter(
@@ -270,7 +291,10 @@ function ManualOrderCatalogPickerContent({
           )
         : comboOptions;
     return slotOptions.filter((option) => {
-      if (sameSizeChoice && option.sizeLabel !== sameSizeChoice.sizeLabel) {
+      if (
+        sameSizeChoice &&
+        !sameSize(option.sizeLabel, sameSizeChoice.sizeLabel)
+      ) {
         return false;
       }
       const chosenElsewhere = resolvedComboChoices.filter(
@@ -293,12 +317,14 @@ function ManualOrderCatalogPickerContent({
         for (let index = 1; index < next.length; index += 1) {
           if (
             next[index] &&
-            comboOptions.find(
-              (option) => option.variantId === next[index]?.variantId,
-            )?.sizeLabel !==
+            !sameSize(
+              comboOptions.find(
+                (option) => option.variantId === next[index]?.variantId,
+              )?.sizeLabel ?? "",
               comboOptions.find(
                 (option) => option.variantId === selected?.variantId,
-              )?.sizeLabel
+              )?.sizeLabel ?? "",
+            )
           ) {
             next[index] = null;
           }
@@ -334,20 +360,30 @@ function ManualOrderCatalogPickerContent({
 
   function addCombo() {
     if (!activeProduct || !combo || !comboInStock || editingLine) return;
-    onAddCombo(
-      {
-        lineId: window.crypto.randomUUID(),
-        productId: activeProduct.id,
-        comboRevision: combo.revision,
-        quantity: comboQuantity,
-        selections: resolvedComboChoices.map((choice) => ({
-          componentId: choice!.componentId,
-          variantId: choice!.variantId,
-        })),
-      },
-      activeProduct.name,
-      combo.price.amountBdt,
+    const chosen = resolvedComboChoices.filter(
+      (choice): choice is ComboOption => choice !== null,
     );
+    const line = {
+      lineId: editingCombo?.lineId ?? window.crypto.randomUUID(),
+      productId: activeProduct.id,
+      comboRevision: combo.revision,
+      quantity: comboQuantity,
+      selections: chosen.map(({ componentId, variantId }) => ({
+        componentId,
+        variantId,
+      })),
+      productName: activeProduct.name,
+      unitPriceBdt: combo.price.amountBdt,
+      itemLabels: chosen.map(
+        ({ componentName, color, sizeLabel }) =>
+          `${componentName} · ${color} · ${sizeLabel}`,
+      ),
+    };
+    if (editingCombo) {
+      onUpdateCombo(line);
+    } else {
+      onAddCombo(line);
+    }
     resetProduct();
   }
 
@@ -439,12 +475,14 @@ function ManualOrderCatalogPickerContent({
                 </Button>
               )}
               <Button
-                onClick={() => (editingLine ? cancelEdit() : resetProduct())}
+                onClick={() =>
+                  editingLine || editingCombo ? cancelEdit() : resetProduct()
+                }
                 size="sm"
                 type="button"
                 variant="ghost"
               >
-                {editingLine ? "Cancel edit" : "Change"}
+                {editingLine || editingCombo ? "Cancel edit" : "Change"}
               </Button>
             </div>
           </div>
@@ -591,11 +629,16 @@ function ManualOrderCatalogPickerContent({
                   />
                 </label>
                 <Button
-                  disabled={lineLimitReached || !comboComplete || !comboInStock}
+                  disabled={
+                    (lineLimitReached && !editingCombo) ||
+                    !comboComplete ||
+                    !comboInStock
+                  }
                   onClick={addCombo}
                   type="button"
                 >
-                  Add combo · {formatBdtPrice(combo.price)}
+                  {editingCombo ? "Update combo" : "Add combo"} ·{" "}
+                  {formatBdtPrice(combo.price)}
                 </Button>
                 {comboComplete && !comboInStock && (
                   <p
@@ -652,4 +695,8 @@ function comboOptionsHaveStock(
       count * quantity <= MAX_CART_QUANTITY_PER_VARIANT,
     );
   });
+}
+
+function sameSize(left: string, right: string): boolean {
+  return left.trim().toLocaleLowerCase() === right.trim().toLocaleLowerCase();
 }

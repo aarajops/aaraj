@@ -1993,6 +1993,71 @@ describe("COD Orders and checkout", () => {
     }
   });
 
+  it("creates a staff Order with a manual discount in its confirmed COD total", async () => {
+    const variantId = await createVariant(5, 1000);
+    const input = {
+      customerId: null,
+      address: checkoutBody(randomUUID()).address,
+      lines: [{ variantId, quantity: 2 }],
+      combos: [],
+      manualDiscountBdt: 300,
+    };
+    const createManual = (body: Record<string, unknown>) =>
+      request(app.getHttpServer())
+        .post(`${API_V1_BASE_PATH}/orders/manage/manual`)
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .set("Idempotency-Key", randomUUID())
+        .send(body);
+
+    const tooLarge = await request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/orders/manage/manual/preview`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({ ...input, manualDiscountBdt: 2001 })
+      .expect(422);
+    expect(tooLarge.body.errorCode).toBe("ORDER_DISCOUNT_EXCEEDS_MERCHANDISE");
+
+    const preview = await request(app.getHttpServer())
+      .post(`${API_V1_BASE_PATH}/orders/manage/manual/preview`)
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send(input)
+      .expect(200);
+    expect(preview.body).toMatchObject({
+      merchandiseGrossBdt: 2000,
+      manualDiscountBdt: 300,
+      totalBdt: 2000 + preview.body.deliveryAmountBdt - 300,
+    });
+
+    const undiscounted = await createManual({
+      ...input,
+      acceptedTotalBdt: preview.body.totalBdt + 300,
+      previewFingerprint: preview.body.fingerprint,
+      customerAgreed: true,
+    }).expect(409);
+    expect(undiscounted.body.errorCode).toBe("MANUAL_ORDER_PREVIEW_CHANGED");
+    expect((await stockFor(variantId)).quantityReserved).toBe(0);
+
+    const created = await createManual({
+      ...input,
+      acceptedTotalBdt: preview.body.totalBdt,
+      previewFingerprint: preview.body.fingerprint,
+      customerAgreed: true,
+    }).expect(201);
+    expect(created.body).toMatchObject({
+      totalBdt: preview.body.totalBdt,
+      codAmountDueBdt: preview.body.totalBdt,
+    });
+    expect(await orderById(created.body.id as string)).toMatchObject({
+      merchandiseGrossBdt: 2000,
+      manualDiscountBdt: 300,
+      totalBdt: preview.body.totalBdt,
+      codAmountDueBdt: preview.body.totalBdt,
+    });
+    expect((await stockFor(variantId)).quantityReserved).toBe(2);
+  });
+
   async function createManualComboOrder(
     combo: Awaited<ReturnType<typeof createComboFixture>>,
     selections: ReadonlyArray<{ componentId: string; variantId: string }>,

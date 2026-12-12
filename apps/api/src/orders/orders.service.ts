@@ -244,12 +244,15 @@ type PersistOrderSnapshotInput = {
   fulfillmentStatus: "not_started" | "awaiting_dispatch";
   sourceDraftId?: string;
   createdByStaffId?: string;
+  manualDiscountBdt?: number;
 };
 
 async function persistOrderSnapshot(
   transaction: AuditTransaction,
   input: PersistOrderSnapshotInput,
 ): Promise<OrderRow> {
+  const manualDiscountBdt = input.manualDiscountBdt ?? 0;
+  const totalBdt = input.quote.totalBdt - manualDiscountBdt;
   const [row] = await transaction
     .insert(customerOrder)
     .values({
@@ -280,9 +283,10 @@ async function persistOrderSnapshot(
       collectionStatus: "uncollected",
       fulfillmentStatus: input.fulfillmentStatus,
       merchandiseGrossBdt: input.quote.merchandiseGrossBdt,
+      manualDiscountBdt,
       deliveryAmountBdt: input.quote.delivery.grossAmountBdt,
-      totalBdt: input.quote.totalBdt,
-      codAmountDueBdt: input.quote.totalBdt,
+      totalBdt,
+      codAmountDueBdt: totalBdt,
       deliverySnapshot: {
         tariffVersion: input.quote.delivery.tariffVersion,
         effectiveFrom: input.quote.delivery.effectiveFrom,
@@ -485,8 +489,9 @@ export class OrdersService implements OrdersPathaoPort {
       lines: priced.lines,
       comboGroups: priced.comboGroups,
       merchandiseGrossBdt: priced.merchandiseGrossBdt,
+      manualDiscountBdt: input.manualDiscountBdt,
       deliveryAmountBdt: priced.tariff.feeBdt,
-      totalBdt: priced.totalBdt,
+      totalBdt: discountedTotal(priced, input.manualDiscountBdt),
       fingerprint: fingerprintManualOrder(input, address, {
         lines: priced.lines,
         comboGroups: priced.comboGroups,
@@ -512,6 +517,7 @@ export class OrdersService implements OrdersPathaoPort {
         address: addressInput,
         lines: input.lines,
         combos: input.combos,
+        manualDiscountBdt: input.manualDiscountBdt,
         acceptedTotalBdt: input.acceptedTotalBdt,
         previewFingerprint: input.previewFingerprint,
       }),
@@ -574,7 +580,8 @@ export class OrdersService implements OrdersPathaoPort {
         input.combos,
       );
       if (
-        quote.totalBdt !== input.acceptedTotalBdt ||
+        discountedTotal(quote, input.manualDiscountBdt) !==
+          input.acceptedTotalBdt ||
         fingerprintManualOrder(input, addressInput, {
           lines: quote.lines,
           comboGroups: quote.comboGroups,
@@ -614,6 +621,7 @@ export class OrdersService implements OrdersPathaoPort {
         status: "confirmed",
         fulfillmentStatus: "awaiting_dispatch",
         createdByStaffId: staffId,
+        manualDiscountBdt: input.manualDiscountBdt,
       });
       await tx.insert(orderIdempotency).values({
         ownerHash: staffOwnerHash,
@@ -629,7 +637,8 @@ export class OrdersService implements OrdersPathaoPort {
         subjectId: orderId,
         metadata: {
           source: "manual_admin",
-          totalBdt: quote.totalBdt,
+          totalBdt: row.totalBdt,
+          manualDiscountBdt: row.manualDiscountBdt,
           quoteId: quote.id,
           reservationId: reservation.id,
           customerType: input.customerId ? "account" : "guest",
@@ -4793,7 +4802,10 @@ function fingerprintDraftPreview(
 }
 
 function fingerprintManualOrder(
-  input: Pick<ManualOrderInput, "customerId" | "lines" | "combos">,
+  input: Pick<
+    ManualOrderInput,
+    "customerId" | "lines" | "combos" | "manualDiscountBdt"
+  >,
   address: CheckoutAddressInput,
   priced: {
     lines: AuthoritativeQuote["lines"];
@@ -4815,6 +4827,7 @@ function fingerprintManualOrder(
       address,
       variants: input.lines,
       combos: input.combos,
+      manualDiscountBdt: input.manualDiscountBdt,
       lines: priced.lines,
       comboGroups: priced.comboGroups,
       merchandiseGrossBdt: priced.merchandiseGrossBdt,
@@ -4827,6 +4840,19 @@ function fingerprintManualOrder(
       totalBdt: priced.totalBdt,
     }),
   );
+}
+
+function discountedTotal(
+  priced: { merchandiseGrossBdt: number; totalBdt: number },
+  manualDiscountBdt: number,
+): number {
+  if (manualDiscountBdt > priced.merchandiseGrossBdt) {
+    throw new UnprocessableEntityException(
+      "The discount cannot exceed the merchandise subtotal.",
+      { errorCode: "ORDER_DISCOUNT_EXCEEDS_MERCHANDISE" },
+    );
+  }
+  return priced.totalBdt - manualDiscountBdt;
 }
 
 function fingerprintCheckout(

@@ -244,6 +244,7 @@ test("manual order confirms the server total before creating a COD order", async
   });
   await page.route("**/api/v1/orders/manage/manual/preview", async (route) => {
     previewRequest = route.request().postDataJSON() as Record<string, unknown>;
+    const manualDiscountBdt = Number(previewRequest.manualDiscountBdt ?? 0);
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -263,8 +264,9 @@ test("manual order confirms the server total before creating a COD order", async
         ],
         comboGroups: [],
         merchandiseGrossBdt: 3000,
+        manualDiscountBdt,
         deliveryAmountBdt: 120,
-        totalBdt: 3120,
+        totalBdt: 3120 - manualDiscountBdt,
         fingerprint: "a".repeat(64),
       }),
     });
@@ -278,8 +280,8 @@ test("manual order confirms the server total before creating a COD order", async
       body: JSON.stringify({
         id: createdOrderId,
         reference: "ORD-026-00009",
-        totalBdt: 3120,
-        codAmountDueBdt: 3120,
+        totalBdt: 2920,
+        codAmountDueBdt: 2920,
         status: "confirmed",
         paymentMethod: "cod",
         collectionStatus: "uncollected",
@@ -312,14 +314,21 @@ test("manual order confirms the server total before creating a COD order", async
   await page.getByLabel("Color and size").selectOption(replacementVariantId);
   await page.getByRole("button", { name: "Update item" }).click();
   await expect(page.getByText("Black · L · Qty 1")).toBeVisible();
+  await page.getByLabel("Discount (optional)").fill("1,000");
+  await expect(page.getByText("Enter a whole amount.")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Preview current total" }),
+  ).toBeDisabled();
+  await page.getByLabel("Discount (optional)").fill("200");
   await page.getByRole("button", { name: "Preview current total" }).click();
   await expect(
     page.getByRole("heading", { name: "Current COD total" }),
   ).toBeVisible();
-  await expect(page.getByText("৳3,120", { exact: true })).toBeVisible();
+  await expect(page.getByText("−৳200", { exact: true })).toBeVisible();
+  await expect(page.getByText("৳2,920", { exact: true })).toBeVisible();
   await page
     .getByRole("checkbox", {
-      name: "The customer agreed to pay ৳3,120 by cash on delivery.",
+      name: "The customer agreed to pay ৳2,920 by cash on delivery.",
     })
     .check();
   await page
@@ -329,13 +338,228 @@ test("manual order confirms the server total before creating a COD order", async
   expect(previewRequest).toMatchObject({
     customerId: null,
     lines: [{ variantId: replacementVariantId, quantity: 1 }],
+    manualDiscountBdt: 200,
   });
   expect(createRequest).toMatchObject({
-    acceptedTotalBdt: 3120,
+    acceptedTotalBdt: 2920,
+    manualDiscountBdt: 200,
     customerAgreed: true,
     previewFingerprint: "a".repeat(64),
   });
   expect(createIdempotencyKey).toMatch(/^[0-9a-f-]{36}$/i);
+});
+
+const manualCombo = {
+  productId: "00000000-0000-4000-8000-000000000301",
+  jacketComponentId: "00000000-0000-4000-8000-000000000302",
+  hoodieComponentId: "00000000-0000-4000-8000-000000000303",
+  jacketM: "00000000-0000-4000-8000-000000000304",
+  hoodieM: "00000000-0000-4000-8000-000000000305",
+  hoodieL: "00000000-0000-4000-8000-000000000306",
+};
+
+async function mockManualComboProduct(
+  page: Page,
+  selectionMode: "mix_colors_one_size" | "mix_sizes_and_colors",
+  hoodieVariants: Array<[variantId: string, sizeLabel: string]>,
+) {
+  const timestamp = "2026-10-08T12:00:00.000Z";
+  const option = (variantId: string, color: string, sizeLabel: string) => ({
+    variantId,
+    color,
+    sizeLabel,
+    price: { amountBdt: 1000 },
+    compareAtPrice: null,
+    inStock: true,
+    availableQuantity: 5,
+  });
+  const product = {
+    id: manualCombo.productId,
+    productType: "combo",
+    slug: "manual-e2e-combo",
+    name: "Manual E2E Combo",
+    description: null,
+    audience: "unisex",
+    category: null,
+    fit: null,
+    fabricComposition: null,
+    careInstructions: null,
+    sizeGuideId: null,
+    price: { amountBdt: 1800 },
+    compareAtPrice: null,
+    isPublished: true,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  await page.route("**/api/v1/catalog/products/manage**", async (route) => {
+    const url = new URL(route.request().url());
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(
+        url.pathname === "/api/v1/catalog/products/manage"
+          ? {
+              products: [{ ...product, thumbnail: null }],
+              limit: 10,
+              offset: 0,
+              hasMore: false,
+              nextOffset: null,
+            }
+          : {
+              ...product,
+              editRevision: 1,
+              variants: [],
+              sizeGuide: null,
+              combo: {
+                selectionMode,
+                price: { amountBdt: 1800 },
+                compareAtPrice: null,
+                itemCount: 2,
+                revision: 1,
+                components: [
+                  {
+                    id: manualCombo.jacketComponentId,
+                    productId: "00000000-0000-4000-8000-000000000307",
+                    productName: "Jacket",
+                    fixedColor: null,
+                    variants: [option(manualCombo.jacketM, "Black", "M")],
+                  },
+                  {
+                    id: manualCombo.hoodieComponentId,
+                    productId: "00000000-0000-4000-8000-000000000308",
+                    productName: "Hoodie",
+                    fixedColor: null,
+                    variants: hoodieVariants.map(([variantId, sizeLabel]) =>
+                      option(variantId, "Grey", sizeLabel),
+                    ),
+                  },
+                ],
+              },
+            },
+      ),
+    });
+  });
+}
+
+async function openManualComboPicker(page: Page) {
+  await page.goto("/admin/orders/create");
+  await page.getByLabel("Recipient name").fill("Manual Combo Recipient");
+  await page.getByLabel("Bangladesh mobile number").fill("01712345678");
+  await page.getByLabel("Division").selectOption(testDivisionId);
+  await page.getByLabel("District").selectOption(testDistrictId);
+  await page
+    .getByLabel("Street address and delivery instructions")
+    .fill("House 12, Road 5");
+  await page
+    .getByRole("searchbox", { name: "Search published products" })
+    .fill("Manual E2E");
+  await page.getByRole("button", { name: "Manual E2E Combo" }).click();
+}
+
+test("manual order edits a combo's items across sizes before previewing", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await signInAsStaff(context, baseURL);
+  await mockManualOrderGeography(page);
+
+  const {
+    productId: comboId,
+    jacketComponentId,
+    hoodieComponentId,
+    jacketM,
+    hoodieM,
+    hoodieL,
+  } = manualCombo;
+  await mockManualComboProduct(page, "mix_sizes_and_colors", [
+    [hoodieM, "M"],
+    [hoodieL, "L"],
+  ]);
+  let previewRequest: Record<string, unknown> | null = null;
+
+  await page.route("**/api/v1/orders/manage/manual/preview", async (route) => {
+    previewRequest = route.request().postDataJSON() as Record<string, unknown>;
+    await route.fulfill({
+      status: 422,
+      contentType: "application/json",
+      body: JSON.stringify({
+        statusCode: 422,
+        message: "Preview stopped by the test.",
+      }),
+    });
+  });
+
+  await openManualComboPicker(page);
+  await page
+    .getByLabel("Item 1")
+    .selectOption(`${jacketComponentId}:${jacketM}`);
+  await page
+    .getByLabel("Item 2")
+    .selectOption(`${hoodieComponentId}:${hoodieM}`);
+  await page.getByRole("button", { name: /^Add combo/ }).click();
+  await expect(page.getByText("Hoodie · Grey · M")).toBeVisible();
+
+  await page
+    .getByRole("button", { name: "Edit Manual E2E Combo combo" })
+    .click();
+  await expect(page.getByLabel("Item 2")).toHaveValue(
+    `${hoodieComponentId}:${hoodieM}`,
+  );
+  await page
+    .getByLabel("Item 2")
+    .selectOption(`${hoodieComponentId}:${hoodieL}`);
+  await page.getByRole("button", { name: /^Update combo/ }).click();
+  await expect(page.getByText("Hoodie · Grey · L")).toBeVisible();
+  await expect(page.getByText("Hoodie · Grey · M")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Edit Manual E2E Combo combo" }),
+  ).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Preview current total" }).click();
+  await expect(page.getByText("Preview stopped by the test.")).toBeVisible();
+  expect(previewRequest).toMatchObject({
+    combos: [
+      {
+        productId: comboId,
+        quantity: 1,
+        selections: [
+          { componentId: jacketComponentId, variantId: jacketM },
+          { componentId: hoodieComponentId, variantId: hoodieL },
+        ],
+      },
+    ],
+  });
+});
+
+test("manual order matches combo sizes regardless of letter case", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await signInAsStaff(context, baseURL);
+  await mockManualOrderGeography(page);
+  const { jacketComponentId, hoodieComponentId, jacketM, hoodieM, hoodieL } =
+    manualCombo;
+  await mockManualComboProduct(page, "mix_colors_one_size", [
+    [hoodieM, "m"],
+    [hoodieL, "L"],
+  ]);
+
+  await openManualComboPicker(page);
+  await page
+    .getByLabel("Item 1")
+    .selectOption(`${jacketComponentId}:${jacketM}`);
+  await expect(
+    page
+      .getByLabel("Item 2")
+      .locator(`option[value="${hoodieComponentId}:${hoodieL}"]`),
+  ).toHaveCount(0);
+  await page
+    .getByLabel("Item 2")
+    .selectOption(`${hoodieComponentId}:${hoodieM}`);
+  await page.getByRole("button", { name: /^Add combo/ }).click();
+  await expect(page.getByText("Hoodie · Grey · m")).toBeVisible();
 });
 
 test("Orders follows API pagination, search, empty, and error states", async ({

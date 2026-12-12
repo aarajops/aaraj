@@ -26,6 +26,12 @@ export const ManualOrderInputSchema = z
     address: CheckoutAddressInputSchema,
     lines: z.array(ManualOrderVariantSchema).max(MAX_CART_LINES),
     combos: z.array(ManualOrderComboSchema).max(MAX_CART_LINES),
+    manualDiscountBdt: z
+      .number()
+      .int()
+      .min(0)
+      .max(Number.MAX_SAFE_INTEGER)
+      .default(0),
   })
   .check(({ value, issues }) => {
     if (value.lines.length + value.combos.length > MAX_CART_LINES) {
@@ -65,6 +71,7 @@ export const ManualOrderPreviewSchema = z.strictObject({
   lines: AuthoritativeQuoteSchema.shape.lines,
   comboGroups: AuthoritativeQuoteSchema.shape.comboGroups,
   merchandiseGrossBdt: z.number().int().nonnegative(),
+  manualDiscountBdt: z.number().int().nonnegative(),
   deliveryAmountBdt: z.number().int().positive(),
   totalBdt: z.number().int().positive(),
   fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
