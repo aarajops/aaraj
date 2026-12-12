@@ -2,12 +2,10 @@
 
 import { useEffect, useState, type SubmitEvent } from "react";
 import Link from "next/link";
-import { FileText, Pencil, Plus, Trash2 } from "lucide-react";
-import {
-  MAX_CART_QUANTITY_PER_VARIANT,
-  MAX_ORDER_LINES,
-  type OrderManagementDetail,
-  type OrderStatusUpdateInput,
+import { FileText, Pencil } from "lucide-react";
+import type {
+  OrderManagementDetail,
+  OrderStatusUpdateInput,
 } from "@aaraj/contracts";
 import {
   AlertDialog,
@@ -34,16 +32,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatBdtPrice } from "@/lib/currency";
 import { formatDateTime } from "@/lib/date-time";
 import { cn } from "cn";
-import {
-  CatalogVariantSearch,
-  type CatalogVariantSelection,
-} from "../catalog/catalog-variant-search";
-import { OrderComboEditor } from "./order-combo-editor";
+import { OrderItemsEditor, type OrderItems } from "./order-items-editor";
 import { OrderStatusMenu } from "./order-status-menu";
 import {
-  addOrderItem,
   fetchManagedOrder,
-  removeOrderItem,
+  updateOrderItems,
   updateOrderManualDiscount,
   updateOrderStatus,
 } from "./orders-client";
@@ -104,29 +97,19 @@ function OrderDetailsSheetContent({
   } | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelFormOpen, setCancelFormOpen] = useState(false);
-  const [itemEditorOpen, setItemEditorOpen] = useState(false);
+  const [itemsDraft, setItemsDraft] = useState<OrderItems | null>(null);
+  const [itemPickerBusy, setItemPickerBusy] = useState(false);
   const [discountEditorOpen, setDiscountEditorOpen] = useState(false);
   const [discountAmountBdt, setDiscountAmountBdt] = useState("");
   const [discountReason, setDiscountReason] = useState("");
-  const [removeVariantId, setRemoveVariantId] = useState<string | null>(null);
-  const [editingComboGroupId, setEditingComboGroupId] = useState<string | null>(
-    null,
-  );
-  const [comboEditPending, setComboEditPending] = useState(false);
-  const comboEditorOpen = editingComboGroupId !== null;
   const [orderEditPending, setOrderEditPending] = useState(false);
   const [orderEditError, setOrderEditError] = useState<string | null>(null);
-  const [catalogSelection, setCatalogSelection] =
-    useState<CatalogVariantSelection | null>(null);
-  const [itemQuantity, setItemQuantity] = useState("1");
   const currentDetails =
     details?.orderId === orderId && details.requestVersion === requestVersion
       ? details
       : null;
   const order =
     currentDetails?.status === "success" ? currentDetails.order : null;
-  const removeLine =
-    order?.lines.find((line) => line.variantId === removeVariantId) ?? null;
   const loading = open && orderId !== null && currentDetails === null;
   const error = currentDetails?.status === "error";
   const availableStatusActions = order?.availableStatusActions ?? [];
@@ -167,84 +150,51 @@ function OrderDetailsSheetContent({
     }
   }
 
-  async function addItem() {
-    if (
-      !order ||
-      !catalogSelection ||
-      statusPending ||
-      orderEditPending ||
-      discountEditorOpen
-    )
-      return;
-    const quantity = Number(itemQuantity);
-    if (
-      !Number.isInteger(quantity) ||
-      quantity < 1 ||
-      quantity + catalogSelection.currentQuantity >
-        MAX_CART_QUANTITY_PER_VARIANT
-    ) {
-      return;
-    }
+  async function saveItems() {
+    if (!order || !itemsDraft || statusPending || orderEditPending) return;
 
     setOrderEditPending(true);
     setOrderEditError(null);
     try {
-      const updatedOrder = await addOrderItem(order.id, {
-        variantId: catalogSelection.variantId,
-        quantity,
-        expectedQuantity: catalogSelection.currentQuantity,
-        expectedUnitPriceBdt: catalogSelection.unitPriceBdt,
+      const updatedOrder = await updateOrderItems(order.id, {
+        lines: itemsDraft.lines.map(({ variantId, quantity }) => ({
+          variantId,
+          quantity,
+        })),
+        combos: itemsDraft.combos.map(
+          ({ lineId, productId, comboRevision, quantity, selections }) => ({
+            lineId,
+            productId,
+            comboRevision,
+            quantity,
+            selections,
+          }),
+        ),
+        expectedUpdatedAt: order.updatedAt,
+        expectedTotalBdt: draftTotalBdt,
       });
       setDetails((current) =>
         current?.status === "success" && current.orderId === updatedOrder.id
           ? { ...current, order: updatedOrder }
           : current,
       );
-      setItemEditorOpen(false);
-      setCatalogSelection(null);
-      setItemQuantity("1");
+      closeItemsEditor();
       onFulfillmentUpdated();
     } catch (reason) {
       setOrderEditError(
         reason instanceof Error
           ? reason.message
-          : "The item could not be added to this order.",
+          : "The order items could not be updated.",
       );
     } finally {
       setOrderEditPending(false);
     }
   }
 
-  async function removeItem(variantId: string, quantity: number) {
-    if (
-      !order ||
-      statusPending ||
-      orderEditPending ||
-      itemEditorOpen ||
-      discountEditorOpen
-    )
-      return;
-
-    setOrderEditPending(true);
+  function closeItemsEditor() {
+    setItemsDraft(null);
+    setItemPickerBusy(false);
     setOrderEditError(null);
-    try {
-      const updatedOrder = await removeOrderItem(order.id, variantId, quantity);
-      setDetails((current) =>
-        current?.status === "success" && current.orderId === updatedOrder.id
-          ? { ...current, order: updatedOrder }
-          : current,
-      );
-      setRemoveVariantId(null);
-      onFulfillmentUpdated();
-    } catch (reason) {
-      setOrderEditError(
-        reason instanceof Error
-          ? reason.message
-          : "The item could not be removed from this order.",
-      );
-    } finally {
-      setOrderEditPending(false);
-    }
   }
 
   async function saveDiscount(event: SubmitEvent<HTMLFormElement>) {
@@ -325,6 +275,20 @@ function OrderDetailsSheetContent({
         .filter((part): part is string => Boolean(part))
         .join(", ")
     : "";
+  const draftMerchandiseBdt = [
+    ...(itemsDraft?.lines ?? []),
+    ...(itemsDraft?.combos ?? []),
+  ].reduce((total, item) => total + item.unitPriceBdt * item.quantity, 0);
+  const draftTotalBdt = order
+    ? draftMerchandiseBdt +
+      order.delivery.grossAmountBdt -
+      order.manualDiscountBdt
+    : 0;
+  const draftEmpty =
+    itemsDraft !== null &&
+    itemsDraft.lines.length + itemsDraft.combos.length === 0;
+  const draftBelowDiscount =
+    order !== null && draftMerchandiseBdt < order.manualDiscountBdt;
   const discountPreviewBdt = Number(discountAmountBdt);
   const acceptedMerchandiseBdt = order
     ? getOrderAcceptedMerchandiseAmount(order)
@@ -401,11 +365,8 @@ function OrderDetailsSheetContent({
                   disabled={
                     statusPending ||
                     orderEditPending ||
-                    itemEditorOpen ||
-                    removeVariantId !== null ||
-                    discountEditorOpen ||
-                    editingComboGroupId !== null ||
-                    comboEditPending
+                    itemsDraft !== null ||
+                    discountEditorOpen
                   }
                   onSelect={(action) => {
                     if (action === "cancelled") {
@@ -546,254 +507,167 @@ function OrderDetailsSheetContent({
                   )
                 </h3>
                 {order.canEditItems &&
-                  !itemEditorOpen &&
+                  !itemsDraft &&
                   !discountEditorOpen &&
-                  removeVariantId === null &&
                   !cancelFormOpen && (
                     <Button
                       disabled={statusPending || orderEditPending}
                       onClick={() => {
                         setOrderEditError(null);
-                        setRemoveVariantId(null);
-                        setItemEditorOpen(true);
+                        setItemsDraft(getEditableOrderItems(order));
                       }}
                       size="sm"
                       type="button"
                       variant="outline"
                     >
-                      <Plus aria-hidden="true" />
-                      Add item
+                      <Pencil aria-hidden="true" />
+                      Edit items
                     </Button>
                   )}
               </div>
-              <ul className="min-w-0 divide-y divide-border border-y border-border">
-                {order.lines
-                  .filter((line) => line.comboGroupId === null)
-                  .map((line) => (
-                    <li
-                      className="grid gap-2 py-3 text-sm"
-                      key={line.variantId}
-                    >
+              {!itemsDraft && (
+                <ul className="min-w-0 divide-y divide-border border-y border-border">
+                  {order.lines
+                    .filter((line) => line.comboGroupId === null)
+                    .map((line) => (
+                      <li
+                        className="grid gap-2 py-3 text-sm"
+                        key={line.variantId}
+                      >
+                        <div className="flex min-w-0 items-start justify-between gap-3">
+                          <span className="min-w-0">
+                            <span className="block font-medium">
+                              {line.productName}
+                            </span>
+                            <span className="text-muted-foreground">
+                              {line.color} · {line.sizeLabel} · Qty{" "}
+                              {line.quantity}
+                              {hasRecordedAcceptedQuantity(line)
+                                ? ` · accepted ${line.acceptedQuantity}`
+                                : ""}
+                            </span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1">
+                            <span className="grid justify-items-end tabular-nums">
+                              <span>
+                                {formatBdtPrice({
+                                  amountBdt: getOrderLineAcceptedAmount(
+                                    order,
+                                    line,
+                                  ),
+                                })}
+                              </span>
+                              {line.compareAtPriceBdt !== null &&
+                                line.compareAtPriceBdt > line.unitPriceBdt &&
+                                getOrderLineAcceptedQuantity(order, line) >
+                                  0 && (
+                                  <del className="text-xs text-muted-foreground">
+                                    {formatBdtPrice({
+                                      amountBdt:
+                                        line.compareAtPriceBdt *
+                                        getOrderLineAcceptedQuantity(
+                                          order,
+                                          line,
+                                        ),
+                                    })}
+                                  </del>
+                                )}
+                            </span>
+                          </span>
+                        </div>
+                      </li>
+                    ))}
+                  {order.comboGroups.map((group) => (
+                    <li className="grid gap-2 py-3 text-sm" key={group.id}>
                       <div className="flex min-w-0 items-start justify-between gap-3">
-                        <span className="min-w-0">
+                        <span>
                           <span className="block font-medium">
-                            {line.productName}
+                            {group.comboName}
                           </span>
                           <span className="text-muted-foreground">
-                            {line.color} · {line.sizeLabel} · Qty{" "}
-                            {line.quantity}
-                            {hasRecordedAcceptedQuantity(line)
-                              ? ` · accepted ${line.acceptedQuantity}`
-                              : ""}
+                            Sold as a complete set. · Qty {group.quantity}
                           </span>
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
-                          <span className="grid justify-items-end tabular-nums">
-                            <span>
-                              {formatBdtPrice({
-                                amountBdt: getOrderLineAcceptedAmount(
-                                  order,
-                                  line,
-                                ),
-                              })}
-                            </span>
-                            {line.compareAtPriceBdt !== null &&
-                              line.compareAtPriceBdt > line.unitPriceBdt &&
-                              getOrderLineAcceptedQuantity(order, line) > 0 && (
-                                <del className="text-xs text-muted-foreground">
-                                  {formatBdtPrice({
-                                    amountBdt:
-                                      line.compareAtPriceBdt *
-                                      getOrderLineAcceptedQuantity(order, line),
-                                  })}
-                                </del>
-                              )}
+                          <span className="font-medium">
+                            {formatBdtPrice({
+                              amountBdt: getOrderComboBillableAmount(
+                                order,
+                                group,
+                              ),
+                            })}
                           </span>
-                          {order.canEditItems &&
-                            order.lines.length > 1 &&
-                            !itemEditorOpen &&
-                            !discountEditorOpen &&
-                            !cancelFormOpen && (
-                              <Button
-                                aria-label={`Remove ${line.productName}, ${line.color}, ${line.sizeLabel} from order`}
-                                title={`Remove ${line.productName}, ${line.color}, ${line.sizeLabel} from order`}
-                                className="text-muted-foreground hover:text-destructive"
-                                disabled={
-                                  statusPending ||
-                                  orderEditPending ||
-                                  (removeVariantId !== null &&
-                                    removeVariantId !== line.variantId)
-                                }
-                                onClick={() => {
-                                  setOrderEditError(null);
-                                  setRemoveVariantId(line.variantId);
-                                }}
-                                size="icon-sm"
-                                type="button"
-                                variant="ghost"
-                              >
-                                <Trash2 aria-hidden="true" />
-                              </Button>
-                            )}
                         </span>
                       </div>
+                      <ul className="ml-4 list-disc text-muted-foreground">
+                        {group.selections.map((selection) => (
+                          <li
+                            key={
+                              selection.selectionIndex ?? selection.componentId
+                            }
+                          >
+                            {selection.productName} · {selection.color} ·{" "}
+                            {selection.sizeLabel}
+                          </li>
+                        ))}
+                      </ul>
+                      <span className="text-xs text-muted-foreground">
+                        Combo delivery:{" "}
+                        {group.deliveryOutcome.replaceAll("_", " ")}
+                      </span>
+                      {group.acceptedComponents.length > 0 && (
+                        <span className="text-xs text-muted-foreground">
+                          Received:{" "}
+                          {group.acceptedComponents
+                            .map((accepted) => {
+                              const selection = getAcceptedComboSelection(
+                                group,
+                                accepted,
+                              );
+                              return selection
+                                ? `${selection.productName} · ${selection.color} · ${selection.sizeLabel} × ${accepted.quantity}`
+                                : null;
+                            })
+                            .filter(Boolean)
+                            .join(", ")}
+                        </span>
+                      )}
                     </li>
                   ))}
-                {order.comboGroups.map((group) => (
-                  <li className="grid gap-2 py-3 text-sm" key={group.id}>
-                    <div className="flex min-w-0 items-start justify-between gap-3">
-                      <span>
-                        <span className="block font-medium">
-                          {group.comboName}
-                        </span>
-                        <span className="text-muted-foreground">
-                          Sold as a complete set. · Qty {group.quantity}
-                        </span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1">
-                        <span className="font-medium">
-                          {formatBdtPrice({
-                            amountBdt: getOrderComboBillableAmount(
-                              order,
-                              group,
-                            ),
-                          })}
-                        </span>
-                        {order.canEditCombos &&
-                          group.deliveryOutcome === "pending" &&
-                          group.acceptedComponents.length === 0 &&
-                          editingComboGroupId === null &&
-                          !itemEditorOpen &&
-                          !discountEditorOpen &&
-                          removeVariantId === null &&
-                          !cancelFormOpen && (
-                            <Button
-                              aria-label={`Change items in ${group.comboName}`}
-                              title={`Change items in ${group.comboName}`}
-                              className="text-muted-foreground"
-                              disabled={statusPending || orderEditPending}
-                              onClick={() => {
-                                setOrderEditError(null);
-                                setEditingComboGroupId(group.id);
-                              }}
-                              size="icon-sm"
-                              type="button"
-                              variant="ghost"
-                            >
-                              <Pencil aria-hidden="true" />
-                            </Button>
-                          )}
-                      </span>
-                    </div>
-                    <ul className="ml-4 list-disc text-muted-foreground">
-                      {group.selections.map((selection) => (
-                        <li
-                          key={
-                            selection.selectionIndex ?? selection.componentId
-                          }
-                        >
-                          {selection.productName} · {selection.color} ·{" "}
-                          {selection.sizeLabel}
-                        </li>
-                      ))}
-                    </ul>
-                    <span className="text-xs text-muted-foreground">
-                      Combo delivery:{" "}
-                      {group.deliveryOutcome.replaceAll("_", " ")}
-                    </span>
-                    {group.acceptedComponents.length > 0 && (
-                      <span className="text-xs text-muted-foreground">
-                        Received:{" "}
-                        {group.acceptedComponents
-                          .map((accepted) => {
-                            const selection = getAcceptedComboSelection(
-                              group,
-                              accepted,
-                            );
-                            return selection
-                              ? `${selection.productName} · ${selection.color} · ${selection.sizeLabel} × ${accepted.quantity}`
-                              : null;
-                          })
-                          .filter(Boolean)
-                          .join(", ")}
-                      </span>
-                    )}
-                    {editingComboGroupId === group.id &&
-                      order.canEditCombos && (
-                        <OrderComboEditor
-                          disabled={statusPending || orderEditPending}
-                          group={group}
-                          onCancel={() => setEditingComboGroupId(null)}
-                          onPendingChange={setComboEditPending}
-                          onSaved={(updatedOrder) => {
-                            setDetails((current) =>
-                              current?.status === "success" &&
-                              current.orderId === updatedOrder.id
-                                ? { ...current, order: updatedOrder }
-                                : current,
-                            );
-                            setEditingComboGroupId(null);
-                            onFulfillmentUpdated();
-                          }}
-                          orderId={order.id}
-                        />
-                      )}
-                  </li>
-                ))}
-              </ul>
-              {itemEditorOpen && order.canEditItems && (
-                <div className="grid min-w-0 gap-3 rounded-lg border border-border p-3">
-                  <CatalogVariantSearch
-                    disabled={orderEditPending}
-                    existingVariants={order.lines.map(
-                      ({ variantId, quantity, unitPriceBdt }) => ({
-                        variantId,
-                        quantity,
-                        unitPriceBdt,
-                      }),
-                    )}
-                    lineLimitReached={order.lines.length >= MAX_ORDER_LINES}
-                    onSelect={(selection) => {
-                      setCatalogSelection(selection);
-                      setItemQuantity("1");
+                </ul>
+              )}
+              {itemsDraft && (
+                <div className="grid min-w-0 gap-4">
+                  <OrderItemsEditor
+                    heldQuantities={getOrderVariantQuantities(order)}
+                    items={itemsDraft}
+                    onChange={(items) => {
+                      setOrderEditError(null);
+                      setItemsDraft(withSavedPrices(order, items));
                     }}
+                    onEditingChange={setItemPickerBusy}
                   />
-                  {catalogSelection && (
-                    <>
-                      <label className="grid gap-2 text-sm font-medium">
-                        {catalogSelection.currentQuantity > 0
-                          ? "Additional quantity"
-                          : "Quantity"}
-                        <Input
-                          disabled={orderEditPending}
-                          max={
-                            MAX_CART_QUANTITY_PER_VARIANT -
-                            catalogSelection.currentQuantity
-                          }
-                          min={1}
-                          onChange={(event) =>
-                            setItemQuantity(event.target.value)
-                          }
-                          type="number"
-                          value={itemQuantity}
-                        />
-                      </label>
-                      {catalogSelection.currentQuantity > 0 && (
-                        <p className="text-sm text-muted-foreground">
-                          Current quantity is {catalogSelection.currentQuantity}
-                          . Added units use the order’s saved unit price.
-                        </p>
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="text-muted-foreground">New COD due</span>
+                    <span className="font-semibold">
+                      {formatBdtPrice({ amountBdt: draftTotalBdt })}
+                      {draftTotalBdt !== order.totalBdt && (
+                        <del className="ml-2 font-normal text-muted-foreground">
+                          {formatBdtPrice({ amountBdt: order.totalBdt })}
+                        </del>
                       )}
-                      <p className="text-sm text-muted-foreground">
-                        Estimated COD due:{" "}
-                        {formatBdtPrice({
-                          amountBdt:
-                            order.codAmountDueBdt +
-                            catalogSelection.unitPriceBdt *
-                              (Number(itemQuantity) || 0),
-                        })}
-                      </p>
-                    </>
+                    </span>
+                  </div>
+                  {draftEmpty && (
+                    <p className="text-sm text-destructive" role="alert">
+                      Add at least one item, or cancel the order instead.
+                    </p>
+                  )}
+                  {!draftEmpty && draftBelowDiscount && (
+                    <p className="text-sm text-destructive" role="alert">
+                      The items cost less than this order’s discount. Reduce the
+                      discount first.
+                    </p>
                   )}
                   {orderEditError && (
                     <p className="text-sm text-destructive" role="alert">
@@ -803,12 +677,7 @@ function OrderDetailsSheetContent({
                   <div className="flex justify-end gap-2">
                     <Button
                       disabled={orderEditPending}
-                      onClick={() => {
-                        setItemEditorOpen(false);
-                        setCatalogSelection(null);
-                        setItemQuantity("1");
-                        setOrderEditError(null);
-                      }}
+                      onClick={closeItemsEditor}
                       type="button"
                       variant="outline"
                     >
@@ -816,79 +685,19 @@ function OrderDetailsSheetContent({
                     </Button>
                     <Button
                       disabled={
-                        !catalogSelection ||
-                        !Number.isInteger(Number(itemQuantity)) ||
-                        Number(itemQuantity) < 1 ||
-                        Number(itemQuantity) +
-                          (catalogSelection?.currentQuantity ?? 0) >
-                          MAX_CART_QUANTITY_PER_VARIANT ||
                         orderEditPending ||
-                        statusPending
+                        itemPickerBusy ||
+                        draftEmpty ||
+                        draftBelowDiscount
                       }
-                      onClick={() => void addItem()}
+                      onClick={() => void saveItems()}
                       type="button"
                     >
-                      {orderEditPending
-                        ? "Adding…"
-                        : catalogSelection?.currentQuantity
-                          ? "Add quantity"
-                          : "Add to order"}
+                      {orderEditPending ? "Saving…" : "Save items"}
                     </Button>
                   </div>
                 </div>
               )}
-              <AlertDialog
-                open={removeLine !== null}
-                onOpenChange={(open) => {
-                  if (!open && !orderEditPending) {
-                    setRemoveVariantId(null);
-                    setOrderEditError(null);
-                  }
-                }}
-              >
-                <AlertDialogContent size="sm">
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>Remove item from order?</AlertDialogTitle>
-                    {removeLine && (
-                      <AlertDialogDescription>
-                        Remove {removeLine.productName} ({removeLine.color} ·{" "}
-                        {removeLine.sizeLabel}) × {removeLine.quantity}. COD due
-                        will decrease by{" "}
-                        {formatBdtPrice({
-                          amountBdt: removeLine.grossAmountBdt,
-                        })}
-                        .
-                      </AlertDialogDescription>
-                    )}
-                  </AlertDialogHeader>
-                  {orderEditError && (
-                    <p className="text-sm text-destructive" role="alert">
-                      {orderEditError}
-                    </p>
-                  )}
-                  <AlertDialogFooter>
-                    <AlertDialogCancel disabled={orderEditPending}>
-                      Keep item
-                    </AlertDialogCancel>
-                    <AlertDialogAction
-                      disabled={
-                        orderEditPending || statusPending || !removeLine
-                      }
-                      onClick={() => {
-                        if (removeLine) {
-                          void removeItem(
-                            removeLine.variantId,
-                            removeLine.quantity,
-                          );
-                        }
-                      }}
-                      variant="destructive"
-                    >
-                      {orderEditPending ? "Removing…" : "Remove item"}
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
             </section>
 
             <dl className="grid gap-2 border-t border-border pt-4 text-sm">
@@ -917,9 +726,9 @@ function OrderDetailsSheetContent({
               />
             </dl>
 
-            {order.canEditDiscount && !itemEditorOpen && !comboEditorOpen && (
+            {order.canEditDiscount && !itemsDraft && (
               <div className="grid gap-3">
-                {!discountEditorOpen && removeVariantId === null && (
+                {!discountEditorOpen && (
                   <div className="flex justify-end">
                     <Button
                       disabled={statusPending || orderEditPending}
@@ -1036,7 +845,7 @@ function OrderDetailsSheetContent({
                 )}
               </div>
             )}
-            {pathaoBookingLocksChanges && !itemEditorOpen && (
+            {pathaoBookingLocksChanges && (
               <div className="grid gap-3">
                 <div className="flex justify-end">
                   <Button
@@ -1155,4 +964,70 @@ function DetailRow({
       <dd className="text-right">{value}</dd>
     </div>
   );
+}
+
+function getEditableOrderItems(order: OrderManagementDetail): OrderItems {
+  return {
+    lines: order.lines
+      .filter((line) => line.comboGroupId === null)
+      .map((line) => ({
+        variantId: line.variantId,
+        productId: line.productId ?? "",
+        productName: line.productName,
+        color: line.color,
+        sizeLabel: line.sizeLabel,
+        unitPriceBdt: line.unitPriceBdt,
+        quantity: line.quantity,
+      })),
+    combos: order.comboGroups.map((group) => ({
+      lineId: group.id,
+      productId: group.productId,
+      comboRevision: group.comboRevision,
+      quantity: group.quantity,
+      selections: group.selections.map(({ componentId, variantId }) => ({
+        componentId,
+        variantId,
+      })),
+      productName: group.comboName,
+      unitPriceBdt: group.unitPriceBdt,
+      itemLabels: group.selections.map(
+        ({ productName, color, sizeLabel }) =>
+          `${productName} · ${color} · ${sizeLabel}`,
+      ),
+    })),
+  };
+}
+
+function getOrderVariantQuantities(
+  order: OrderManagementDetail,
+): Record<string, number> {
+  const quantities: Record<string, number> = {};
+  for (const { variantId, quantity } of order.lines) {
+    quantities[variantId] = (quantities[variantId] ?? 0) + quantity;
+  }
+  return quantities;
+}
+
+function withSavedPrices(
+  order: OrderManagementDetail,
+  items: OrderItems,
+): OrderItems {
+  return {
+    lines: items.lines.map((line) => ({
+      ...line,
+      unitPriceBdt:
+        order.lines.find(
+          ({ comboGroupId, variantId }) =>
+            comboGroupId === null && variantId === line.variantId,
+        )?.unitPriceBdt ?? line.unitPriceBdt,
+    })),
+    combos: items.combos.map((combo) => ({
+      ...combo,
+      unitPriceBdt:
+        order.comboGroups.find(
+          ({ id, productId }) =>
+            id === combo.lineId && productId === combo.productId,
+        )?.unitPriceBdt ?? combo.unitPriceBdt,
+    })),
+  };
 }

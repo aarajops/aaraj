@@ -473,6 +473,16 @@ export function assertComboSelections(
   }));
 }
 
+export function allocateComboUnitPrices(
+  comboPriceBdt: number,
+  itemCount: number,
+): number[] {
+  const share = Math.floor(comboPriceBdt / itemCount);
+  return Array.from({ length: itemCount }, (_, index) =>
+    index === itemCount - 1 ? comboPriceBdt - share * (itemCount - 1) : share,
+  );
+}
+
 async function loadComponentVariantRows(
   transaction: AuditTransaction,
   productIds: string[],

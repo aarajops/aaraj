@@ -6,7 +6,6 @@ import {
   BANGLADESH_GEOGRAPHY_VERSION,
   CheckoutAddressInputSchema,
   MAX_CART_LINES,
-  MAX_CART_QUANTITY_PER_VARIANT,
   ManualOrderCustomerSchema,
   ManualOrderInputSchema,
   type BangladeshGeography,
@@ -15,7 +14,7 @@ import {
 } from "@aaraj/contracts";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { X } from "lucide-react";
-import { useFieldArray, useForm, useWatch } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -30,11 +29,7 @@ import {
   OrderRequestError,
   previewManualOrder,
 } from "./orders-client";
-import {
-  ManualOrderCatalogPicker,
-  type ManualComboLine,
-  type ManualVariantLine,
-} from "./manual-order-catalog-picker";
+import { OrderItemsEditor, type OrderItems } from "./order-items-editor";
 
 const manualVariantLineFormSchema =
   ManualOrderInputSchema.shape.lines.element.extend({
@@ -99,7 +94,6 @@ export function ManualOrderForm() {
   const router = useRouter();
   const {
     control,
-    getValues,
     handleSubmit,
     register,
     setValue,
@@ -109,18 +103,6 @@ export function ManualOrderForm() {
     defaultValues: emptyManualOrderForm,
     mode: "onChange",
   });
-  const {
-    fields: variantLineFields,
-    append: appendVariantLine,
-    update: updateVariantLine,
-    remove: removeVariantLine,
-  } = useFieldArray({ control, name: "lines" });
-  const {
-    fields: comboLineFields,
-    append: appendComboLine,
-    update: updateComboLine,
-    remove: removeComboLine,
-  } = useFieldArray({ control, name: "combos" });
   const address = useWatch({ control, name: "address" });
   const selectedCustomer = useWatch({ control, name: "selectedCustomer" });
   const lines =
@@ -136,12 +118,6 @@ export function ManualOrderForm() {
   );
   const [customerLoading, setCustomerLoading] = useState(false);
   const [customerError, setCustomerError] = useState(false);
-  const [editingLine, setEditingLine] = useState<ManualVariantLine | null>(
-    null,
-  );
-  const [editingCombo, setEditingCombo] = useState<ManualComboLine | null>(
-    null,
-  );
   const [previewState, setPreviewState] = useState<PreviewState | null>(null);
   const [agreedRequestKey, setAgreedRequestKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -273,111 +249,15 @@ export function ManualOrderForm() {
     setAgreedRequestKey("");
   }
 
-  function addVariant(line: ManualVariantLine) {
-    const current = getValues("lines");
-    const existingIndex = current.findIndex(
-      (item) => item.variantId === line.variantId,
-    );
-    if (existingIndex >= 0) {
-      const existing = current[existingIndex];
-      if (existing) {
-        updateVariantLine(existingIndex, {
-          ...line,
-          quantity: Math.min(
-            MAX_CART_QUANTITY_PER_VARIANT,
-            existing.quantity + line.quantity,
-          ),
-        });
-      }
-    } else {
-      appendVariantLine(line);
-    }
+  function changeItems(items: OrderItems) {
+    setValue("lines", items.lines, { shouldDirty: true, shouldValidate: true });
+    setValue("combos", items.combos, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
     setPreviewState(null);
     setAgreedRequestKey("");
     setErrorMessage(null);
-  }
-
-  function updateVariant(previousVariantId: string, line: ManualVariantLine) {
-    const current = getValues("lines");
-    const previousIndex = current.findIndex(
-      (item) => item.variantId === previousVariantId,
-    );
-    if (previousIndex < 0) return;
-    const existingIndex = current.findIndex(
-      (item) =>
-        item.variantId === line.variantId &&
-        item.variantId !== previousVariantId,
-    );
-    if (existingIndex >= 0) {
-      const existing = current[existingIndex];
-      if (!existing) return;
-      updateVariantLine(existingIndex, {
-        ...line,
-        quantity: Math.min(
-          MAX_CART_QUANTITY_PER_VARIANT,
-          existing.quantity + line.quantity,
-        ),
-      });
-      removeVariantLine(previousIndex);
-    } else {
-      updateVariantLine(previousIndex, line);
-    }
-    setEditingLine(null);
-    setPreviewState(null);
-    setAgreedRequestKey("");
-    setErrorMessage(null);
-  }
-
-  function addCombo(line: ManualComboLine) {
-    appendComboLine(line);
-    setPreviewState(null);
-    setAgreedRequestKey("");
-    setErrorMessage(null);
-  }
-
-  function updateCombo(line: ManualComboLine) {
-    const index = getValues("combos").findIndex(
-      (item) => item.lineId === line.lineId,
-    );
-    if (index >= 0) updateComboLine(index, line);
-    setEditingCombo(null);
-    setPreviewState(null);
-    setAgreedRequestKey("");
-    setErrorMessage(null);
-  }
-
-  function editCombo(line: ManualComboLine) {
-    setEditingLine(null);
-    setEditingCombo(line);
-    setPreviewState(null);
-    setAgreedRequestKey("");
-  }
-
-  function removeVariant(variantId: string) {
-    const index = getValues("lines").findIndex(
-      (line) => line.variantId === variantId,
-    );
-    if (index >= 0) removeVariantLine(index);
-    if (editingLine?.variantId === variantId) setEditingLine(null);
-    setPreviewState(null);
-    setAgreedRequestKey("");
-  }
-
-  function editVariant(line: ManualVariantLine) {
-    setEditingCombo(null);
-    setEditingLine(line);
-    setPreviewState(null);
-    setAgreedRequestKey("");
-  }
-
-  function removeCombo(lineId: string) {
-    const index = getValues("combos").findIndex(
-      (line) => line.lineId === lineId,
-    );
-    if (index >= 0) removeComboLine(index);
-    if (editingCombo?.lineId === lineId) setEditingCombo(null);
-    setPreviewState(null);
-    setAgreedRequestKey("");
   }
 
   async function requestPreview() {
@@ -448,10 +328,6 @@ export function ManualOrderForm() {
     }
   }
 
-  const variantQuantities = Object.fromEntries(
-    lines.map(({ variantId, quantity }) => [variantId, quantity]),
-  );
-  const lineLimitReached = lines.length + combos.length >= MAX_CART_LINES;
   const hasItems = lines.length > 0 || combos.length > 0;
 
   return (
@@ -752,105 +628,7 @@ export function ManualOrderForm() {
             Prices and delivery are confirmed by the server in the next step.
           </p>
         </div>
-        <ManualOrderCatalogPicker
-          editingCombo={editingCombo}
-          editingLine={editingLine}
-          existingVariantQuantities={variantQuantities}
-          lineLimitReached={lineLimitReached}
-          onAddCombo={addCombo}
-          onAddVariant={addVariant}
-          onCancelEdit={() => {
-            setEditingLine(null);
-            setEditingCombo(null);
-          }}
-          onUpdateCombo={updateCombo}
-          onUpdateVariant={updateVariant}
-        />
-        {(lines.length > 0 || combos.length > 0) && (
-          <div className="divide-y rounded-lg border border-border">
-            {lines.map((line, index) => (
-              <div
-                className="flex items-center justify-between gap-4 p-3"
-                key={variantLineFields[index]?.id ?? line.variantId}
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-medium">{line.productName}</p>
-                  <p className="text-sm text-muted-foreground">
-                    {line.color} · {line.sizeLabel} · Qty {line.quantity}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-3">
-                  <span className="text-sm font-medium">
-                    {formatBdtPrice({
-                      amountBdt: line.unitPriceBdt * line.quantity,
-                    })}
-                  </span>
-                  <Button
-                    aria-label={`Edit ${line.productName} ${line.color} ${line.sizeLabel}`}
-                    onClick={() => editVariant(line)}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    Edit
-                  </Button>
-                  <Button
-                    aria-label={`Remove ${line.productName}`}
-                    onClick={() => removeVariant(line.variantId)}
-                    size="icon-sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <X aria-hidden="true" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-            {combos.map((line, index) => (
-              <div
-                className="flex items-center justify-between gap-4 p-3"
-                key={comboLineFields[index]?.id ?? line.lineId}
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-medium">{line.productName}</p>
-                  <p className="text-sm text-muted-foreground">
-                    Combo · Qty {line.quantity}
-                  </p>
-                  <ul className="mt-1 list-disc pl-5 text-sm text-muted-foreground">
-                    {line.itemLabels.map((label, labelIndex) => (
-                      <li key={labelIndex}>{label}</li>
-                    ))}
-                  </ul>
-                </div>
-                <div className="flex shrink-0 items-center gap-3">
-                  <span className="text-sm font-medium">
-                    {formatBdtPrice({
-                      amountBdt: line.unitPriceBdt * line.quantity,
-                    })}
-                  </span>
-                  <Button
-                    aria-label={`Edit ${line.productName} combo`}
-                    onClick={() => editCombo(line)}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    Edit
-                  </Button>
-                  <Button
-                    aria-label={`Remove ${line.productName} combo`}
-                    onClick={() => removeCombo(line.lineId)}
-                    size="icon-sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <X aria-hidden="true" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <OrderItemsEditor items={{ lines, combos }} onChange={changeItems} />
       </section>
 
       <section className="grid gap-4 rounded-xl border border-border bg-card p-4 sm:p-6">

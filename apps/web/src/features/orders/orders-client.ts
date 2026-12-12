@@ -10,11 +10,8 @@ import {
   OrderCreatedSchema,
   OrderDispatchInputSchema,
   OrderFulfillmentOutcomeInputSchema,
-  OrderItemAddInputSchema,
-  OrderItemRemoveQuerySchema,
+  OrderItemsUpdateInputSchema,
   OrderManualDiscountUpdateInputSchema,
-  OrderComboEditOptionsSchema,
-  OrderComboSelectionsUpdateInputSchema,
   OrderManagementDetailSchema,
   OrderSchema,
   OrderStatusUpdateInputSchema,
@@ -29,10 +26,8 @@ import {
   type OrderCreated,
   type OrderDispatchInput,
   type OrderFulfillmentOutcomeInput,
-  type OrderItemAddInput,
+  type OrderItemsUpdateInput,
   type OrderManualDiscountUpdateInput,
-  type OrderComboEditOptions,
-  type OrderComboSelectionsUpdateInput,
   type Order,
   type OrderManagementDetail,
   type OrderStatusUpdateInput,
@@ -190,66 +185,15 @@ export async function updateOrderStatus(
   return readResponse(response, OrderManagementDetailSchema);
 }
 
-export async function addOrderItem(
+export async function updateOrderItems(
   orderId: string,
-  input: OrderItemAddInput,
+  input: OrderItemsUpdateInput,
 ): Promise<OrderManagementDetail> {
-  const validatedInput = OrderItemAddInputSchema.parse(input);
+  const validatedInput = OrderItemsUpdateInputSchema.parse(input);
   const response = await fetch(
     `${API_V1_BASE_PATH}/orders/manage/${encodeURIComponent(orderId)}/items`,
     {
-      method: "PATCH",
-      cache: "no-store",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(validatedInput),
-    },
-  );
-  return readResponse(response, OrderManagementDetailSchema);
-}
-
-export async function removeOrderItem(
-  orderId: string,
-  variantId: string,
-  expectedQuantity: number,
-): Promise<OrderManagementDetail> {
-  const query = OrderItemRemoveQuerySchema.parse({ expectedQuantity });
-  const search = new URLSearchParams({
-    expectedQuantity: String(query.expectedQuantity),
-  });
-  const response = await fetch(
-    `${API_V1_BASE_PATH}/orders/manage/${encodeURIComponent(orderId)}/items/${encodeURIComponent(variantId)}?${search}`,
-    {
-      method: "DELETE",
-      cache: "no-store",
-      credentials: "same-origin",
-    },
-  );
-  return readResponse(response, OrderManagementDetailSchema);
-}
-
-export async function fetchOrderComboEditOptions(
-  orderId: string,
-  groupId: string,
-  signal?: AbortSignal,
-): Promise<OrderComboEditOptions> {
-  const response = await fetch(
-    `${API_V1_BASE_PATH}/orders/manage/${encodeURIComponent(orderId)}/combos/${encodeURIComponent(groupId)}/options`,
-    { cache: "no-store", credentials: "same-origin", signal },
-  );
-  return readResponse(response, OrderComboEditOptionsSchema);
-}
-
-export async function updateOrderComboSelections(
-  orderId: string,
-  groupId: string,
-  input: OrderComboSelectionsUpdateInput,
-): Promise<OrderManagementDetail> {
-  const validatedInput = OrderComboSelectionsUpdateInputSchema.parse(input);
-  const response = await fetch(
-    `${API_V1_BASE_PATH}/orders/manage/${encodeURIComponent(orderId)}/combos/${encodeURIComponent(groupId)}/selections`,
-    {
-      method: "PATCH",
+      method: "PUT",
       cache: "no-store",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },

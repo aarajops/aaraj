@@ -1189,7 +1189,36 @@ test("Combo management to partial COD fulfillment works through the real browser
       `/api/v1/orders/manage/${createdOrder.id}`,
     );
     expect(orderDetailsResponse.status()).toBe(200);
-    const orderDetails = await orderDetailsResponse.json();
+    const placedOrder = await orderDetailsResponse.json();
+    const placedCombo = placedOrder.comboGroups[0];
+    const replaceComboResponse = await page.request.put(
+      `/api/v1/orders/manage/${createdOrder.id}/items`,
+      {
+        headers: { Origin: origin },
+        data: {
+          lines: [],
+          combos: [
+            {
+              lineId: randomUUID(),
+              productId: placedCombo.productId,
+              comboRevision: placedCombo.comboRevision,
+              quantity: placedCombo.quantity,
+              selections: placedCombo.selections.map(
+                (selection: { componentId: string; variantId: string }) => ({
+                  componentId: selection.componentId,
+                  variantId: selection.variantId,
+                }),
+              ),
+            },
+          ],
+          expectedUpdatedAt: placedOrder.updatedAt,
+          expectedTotalBdt: placedOrder.totalBdt,
+        },
+      },
+    );
+    expect(replaceComboResponse.status()).toBe(200);
+    const orderDetails = await replaceComboResponse.json();
+    expect(orderDetails.comboGroups[0].id).not.toBe(placedCombo.id);
     expect(orderDetails).toMatchObject({
       paymentMethod: "cod",
       status: "pending",

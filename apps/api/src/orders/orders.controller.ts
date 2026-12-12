@@ -2,7 +2,6 @@ import {
   BadRequestException,
   Body,
   Controller,
-  Delete,
   Get,
   Header,
   Headers,
@@ -10,6 +9,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Res,
   StandardSchemaValidationPipe,
@@ -28,10 +28,8 @@ import {
 } from "@thallesp/nestjs-better-auth";
 import {
   CreateOrderInputSchema,
-  OrderItemAddInputSchema,
-  OrderItemRemoveQuerySchema,
+  OrderItemsUpdateInputSchema,
   OrderManualDiscountUpdateInputSchema,
-  OrderComboSelectionsUpdateInputSchema,
   OrderCollectionInputSchema,
   OrderDispatchCommandIdSchema,
   OrderDispatchInputSchema,
@@ -44,10 +42,8 @@ import {
   OrderListQuerySchema,
   OrderStatusUpdateInputSchema,
   type CreateOrderInput,
-  type OrderItemAddInput,
-  type OrderItemRemoveQuery,
+  type OrderItemsUpdateInput,
   type OrderManualDiscountUpdateInput,
-  type OrderComboSelectionsUpdateInput,
   type OrderCollectionInput,
   type OrderDispatchInput,
   type OrderFulfillmentOutcomeInput,
@@ -236,37 +232,18 @@ export class OrdersController {
     return this.orders.getManagementDetail(orderId);
   }
 
-  @Patch("manage/:orderId/items")
+  @Put("manage/:orderId/items")
   @ApiCookieAuth()
   @Header("Cache-Control", "no-store")
   @Can(OrdersPolicy, "manage")
   @UseGuards(CookieMutationGuard)
-  addCatalogItem(
+  updateItems(
     @Session() session: UserSession,
     @Param("orderId", { schema: OrderIdSchema }) orderId: string,
-    @Body({ schema: OrderItemAddInputSchema }) input: OrderItemAddInput,
+    @Body({ schema: OrderItemsUpdateInputSchema })
+    input: OrderItemsUpdateInput,
   ) {
-    return this.orders.addCatalogItem(orderId, session.user.id, input);
-  }
-
-  @Delete("manage/:orderId/items/:variantId")
-  @ApiCookieAuth()
-  @Header("Cache-Control", "no-store")
-  @Can(OrdersPolicy, "manage")
-  @UseGuards(CookieMutationGuard)
-  removeCatalogItem(
-    @Session() session: UserSession,
-    @Param("orderId", { schema: OrderIdSchema }) orderId: string,
-    @Param("variantId", { schema: OrderIdSchema }) variantId: string,
-    @Query({ schema: OrderItemRemoveQuerySchema })
-    query: OrderItemRemoveQuery,
-  ) {
-    return this.orders.removeCatalogItem(
-      orderId,
-      variantId,
-      query.expectedQuantity,
-      session.user.id,
-    );
+    return this.orders.updateItems(orderId, session.user.id, input);
   }
 
   @Patch("manage/:orderId/discount")
@@ -281,37 +258,6 @@ export class OrdersController {
     input: OrderManualDiscountUpdateInput,
   ) {
     return this.orders.updateManualDiscount(orderId, session.user.id, input);
-  }
-
-  @Get("manage/:orderId/combos/:groupId/options")
-  @ApiCookieAuth()
-  @Header("Cache-Control", "no-store")
-  @Can(OrdersPolicy, "manage")
-  getComboEditOptions(
-    @Param("orderId", { schema: OrderIdSchema }) orderId: string,
-    @Param("groupId", { schema: OrderIdSchema }) groupId: string,
-  ) {
-    return this.orders.getComboEditOptions(orderId, groupId);
-  }
-
-  @Patch("manage/:orderId/combos/:groupId/selections")
-  @ApiCookieAuth()
-  @Header("Cache-Control", "no-store")
-  @Can(OrdersPolicy, "manage")
-  @UseGuards(CookieMutationGuard)
-  updateComboSelections(
-    @Session() session: UserSession,
-    @Param("orderId", { schema: OrderIdSchema }) orderId: string,
-    @Param("groupId", { schema: OrderIdSchema }) groupId: string,
-    @Body({ schema: OrderComboSelectionsUpdateInputSchema })
-    input: OrderComboSelectionsUpdateInput,
-  ) {
-    return this.orders.updateComboSelections(
-      orderId,
-      groupId,
-      session.user.id,
-      input,
-    );
   }
 
   @Patch("manage/:orderId/status")
