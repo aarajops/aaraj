@@ -4,6 +4,7 @@ import { loadLocalEnvironment } from "../platform/config/local-environment.js";
 import { DatabaseModule } from "../platform/database/database.module.js";
 import {
   formatDailyBriefing,
+  readScheduledDestination,
   readTelegramConfiguration,
   sendTelegramMessage,
 } from "./daily-briefing-message.js";
@@ -15,11 +16,17 @@ class DailyBriefingModule {}
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const send = args[0] === "--send";
-  if (args.length > (send ? 1 : 0)) {
-    throw new Error("Usage: daily-briefing [--send]");
+  const testChannel = args[0] === "--test-channel";
+  if (args.length > (send || testChannel ? 1 : 0)) {
+    throw new Error("Usage: daily-briefing [--send | --test-channel]");
   }
   loadLocalEnvironment();
-  const telegram = send ? readTelegramConfiguration() : null;
+  const destination = testChannel
+    ? "channel"
+    : send
+      ? readScheduledDestination()
+      : null;
+  const telegram = destination ? readTelegramConfiguration(destination) : null;
 
   const app = await NestFactory.createApplicationContext(DailyBriefingModule, {
     logger: ["error"],
@@ -36,7 +43,11 @@ async function main(): Promise<void> {
   console.log(message);
   if (telegram) {
     await sendTelegramMessage(telegram, message);
-    console.log("\nSent to Telegram.");
+    console.log(
+      destination === "channel"
+        ? "\nSent to the Telegram channel only."
+        : "\nSent to Telegram.",
+    );
   } else {
     console.log("\nPreview only. Nothing was sent.");
   }

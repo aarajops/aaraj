@@ -7992,7 +7992,6 @@ describe("COD Orders and checkout", () => {
     const fixture = await createGuestOrder();
     expect(await awaitingBooking()).toBe(before);
     await confirmOrder(fixture.id);
-    await setOrderAge(fixture.id, 72);
     expect(await awaitingBooking()).toBe(before + 1);
 
     for (const status of [
@@ -8042,6 +8041,41 @@ describe("COD Orders and checkout", () => {
       .send({ status: "on_hold", reason: "Customer asked to wait" })
       .expect(200);
     expect(await awaitingBooking()).toBe(before);
+  });
+
+  it("counts eligible Pathao bookings in the daily briefing only for Orders placed today", async () => {
+    const dashboard = app.get(DashboardService);
+    const before = await dashboard.getDailyBriefing();
+    const expectAdded = async (count: number) =>
+      expect(await dashboard.getDailyBriefing()).toMatchObject({
+        ordersPlacedToday: before.ordersPlacedToday + count,
+        awaitingPathaoBooking: before.awaitingPathaoBooking + count,
+      });
+    const yesterday = await createGuestOrder();
+    const today = await createGuestOrder();
+    await confirmOrder(yesterday.id);
+    await confirmOrder(today.id);
+    await expectAdded(2);
+
+    const midnight = sql`(now() AT TIME ZONE 'Asia/Dhaka')::date::timestamp AT TIME ZONE 'Asia/Dhaka'`;
+    await setOrderCreatedAt(
+      yesterday.id,
+      sql`${midnight} - interval '1 millisecond'`,
+    );
+    await setOrderCreatedAt(today.id, midnight);
+    await expectAdded(1);
+    for (const { id } of [yesterday, today]) {
+      expect(await orderById(id)).toMatchObject({
+        status: "confirmed",
+        fulfillmentStatus: "awaiting_dispatch",
+      });
+    }
+
+    await setOrderCreatedAt(
+      today.id,
+      sql`${midnight} - interval '1 millisecond'`,
+    );
+    await expectAdded(0);
   });
 
   it("returns a reset Pathao booking to the daily briefing count", async () => {
@@ -8179,7 +8213,7 @@ describe("COD Orders and checkout", () => {
         `Orders placed today: ${expected.ordersPlacedToday}\n`,
       );
       expect(stdout).toContain(
-        `Awaiting Pathao booking in Admin: ${expected.awaitingPathaoBooking}\n`,
+        `Today’s orders still awaiting Pathao booking: ${expected.awaitingPathaoBooking}\n`,
       );
 
       const columns = await admin.query<{ name: string }>(`

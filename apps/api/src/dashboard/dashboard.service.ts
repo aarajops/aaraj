@@ -260,15 +260,8 @@ export class DashboardService {
           SELECT
             to_char(now() AT TIME ZONE 'Asia/Dhaka', 'FMDD Mon YYYY') AS report_date,
             to_char(now() AT TIME ZONE 'Asia/Dhaka', 'FMHH12:MI AM') AS as_of,
-            (
-              SELECT count(*)
-              FROM orders.order_header AS order_row
-              WHERE order_row.created_at >= ${DHAKA_TODAY}::timestamp AT TIME ZONE 'Asia/Dhaka'
-                AND order_row.created_at <= now()
-            )::text AS orders_placed_today,
-            (
-              SELECT count(*)
-              FROM orders.order_header AS order_row
+            count(*)::text AS orders_placed_today,
+            (count(*) FILTER (
               WHERE order_row.status = 'confirmed'
                 AND order_row.fulfillment_status = 'awaiting_dispatch'
                 AND NOT EXISTS (
@@ -282,7 +275,10 @@ export class DashboardService {
                   WHERE booking.order_id = order_row.id
                     AND booking.status <> 'cancelled'
                 )
-            )::text AS awaiting_pathao_booking
+            ))::text AS awaiting_pathao_booking
+          FROM orders.order_header AS order_row
+          WHERE order_row.created_at >= ${DHAKA_TODAY}::timestamp AT TIME ZONE 'Asia/Dhaka'
+            AND order_row.created_at <= now()
         `);
       const row = result.rows[0];
       if (!row) throw dashboardUnavailable();
