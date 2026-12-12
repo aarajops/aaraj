@@ -3,6 +3,7 @@ import {
   BANGLADESH_GEOGRAPHY_SCHEMA_VERSION,
   DEFAULT_LIST_PAGE_SIZE,
 } from "@aaraj/contracts";
+import { chooseSelectOption } from "./select";
 
 const testDivisionId = "00000000-0000-4000-8000-000000000101";
 const testDistrictId = "00000000-0000-4000-8000-000000000102";
@@ -147,8 +148,8 @@ test("staff can open manual order creation and select an existing customer", asy
   await expect(page.getByLabel("Recipient name")).toHaveValue(
     "E2E Returning Customer",
   );
-  await page.getByLabel("Division").selectOption(testDivisionId);
-  await page.getByLabel("District").selectOption(testDistrictId);
+  await chooseSelectOption(page, "Division", "Dhaka");
+  await chooseSelectOption(page, "District", "Dhaka District");
   await page
     .getByLabel("Street address and delivery instructions")
     .fill("House 12, Road 5");
@@ -297,8 +298,8 @@ test("manual order confirms the server total before creating a COD order", async
   await page.getByRole("link", { name: "Create order" }).click();
   await page.getByLabel("Recipient name").fill("Manual Guest Recipient");
   await page.getByLabel("Bangladesh mobile number").fill("01712345678");
-  await page.getByLabel("Division").selectOption(testDivisionId);
-  await page.getByLabel("District").selectOption(testDistrictId);
+  await chooseSelectOption(page, "Division", "Dhaka");
+  await chooseSelectOption(page, "District", "Dhaka District");
   await page
     .getByLabel("Street address and delivery instructions")
     .fill("House 12, Road 5");
@@ -306,12 +307,12 @@ test("manual order confirms the server total before creating a COD order", async
     .getByRole("searchbox", { name: "Search published products" })
     .fill("Manual E2E");
   await page.getByRole("button", { name: "Manual E2E Jacket" }).click();
-  await page.getByLabel("Color and size").selectOption(variantId);
+  await chooseSelectOption(page, "Color and size", "Black · M · ৳3,000");
   await page.getByRole("button", { name: "Add item" }).click();
   await page
     .getByRole("button", { name: "Edit Manual E2E Jacket Black M" })
     .click();
-  await page.getByLabel("Color and size").selectOption(replacementVariantId);
+  await chooseSelectOption(page, "Color and size", "Black · L · ৳3,000");
   await page.getByRole("button", { name: "Update item" }).click();
   await expect(page.getByText("Black · L · Qty 1")).toBeVisible();
   await page.getByLabel("Discount (optional)").fill("1,000");
@@ -445,8 +446,8 @@ async function openManualComboPicker(page: Page) {
   await page.goto("/admin/orders/create");
   await page.getByLabel("Recipient name").fill("Manual Combo Recipient");
   await page.getByLabel("Bangladesh mobile number").fill("01712345678");
-  await page.getByLabel("Division").selectOption(testDivisionId);
-  await page.getByLabel("District").selectOption(testDistrictId);
+  await chooseSelectOption(page, "Division", "Dhaka");
+  await chooseSelectOption(page, "District", "Dhaka District");
   await page
     .getByLabel("Street address and delivery instructions")
     .fill("House 12, Road 5");
@@ -491,24 +492,18 @@ test("manual order edits a combo's items across sizes before previewing", async 
   });
 
   await openManualComboPicker(page);
-  await page
-    .getByLabel("Item 1")
-    .selectOption(`${jacketComponentId}:${jacketM}`);
-  await page
-    .getByLabel("Item 2")
-    .selectOption(`${hoodieComponentId}:${hoodieM}`);
+  await chooseSelectOption(page, "Item 1", "Black · M");
+  await chooseSelectOption(page, "Item 2", "Grey · M");
   await page.getByRole("button", { name: /^Add combo/ }).click();
   await expect(page.getByText("Hoodie · Grey · M")).toBeVisible();
 
   await page
     .getByRole("button", { name: "Edit Manual E2E Combo combo" })
     .click();
-  await expect(page.getByLabel("Item 2")).toHaveValue(
-    `${hoodieComponentId}:${hoodieM}`,
+  await expect(page.getByLabel("Item 2", { exact: true })).toHaveText(
+    /Hoodie · Grey · M/,
   );
-  await page
-    .getByLabel("Item 2")
-    .selectOption(`${hoodieComponentId}:${hoodieL}`);
+  await chooseSelectOption(page, "Item 2", "Grey · L");
   await page.getByRole("button", { name: /^Update combo/ }).click();
   await expect(page.getByText("Hoodie · Grey · L")).toBeVisible();
   await expect(page.getByText("Hoodie · Grey · M")).toHaveCount(0);
@@ -539,27 +534,229 @@ test("manual order matches combo sizes regardless of letter case", async ({
 }) => {
   await signInAsStaff(context, baseURL);
   await mockManualOrderGeography(page);
-  const { jacketComponentId, hoodieComponentId, jacketM, hoodieM, hoodieL } =
-    manualCombo;
+  const { hoodieM, hoodieL } = manualCombo;
   await mockManualComboProduct(page, "mix_colors_one_size", [
     [hoodieM, "m"],
     [hoodieL, "L"],
   ]);
 
   await openManualComboPicker(page);
-  await page
-    .getByLabel("Item 1")
-    .selectOption(`${jacketComponentId}:${jacketM}`);
-  await expect(
-    page
-      .getByLabel("Item 2")
-      .locator(`option[value="${hoodieComponentId}:${hoodieL}"]`),
-  ).toHaveCount(0);
-  await page
-    .getByLabel("Item 2")
-    .selectOption(`${hoodieComponentId}:${hoodieM}`);
+  await chooseSelectOption(page, "Item 1", "Black · M");
+  await page.getByLabel("Item 2", { exact: true }).click();
+  await expect(page.getByRole("option", { name: "Grey · L" })).toHaveCount(0);
+  await page.getByRole("option", { name: "Grey · m", exact: true }).click();
   await page.getByRole("button", { name: /^Add combo/ }).click();
   await expect(page.getByText("Hoodie · Grey · m")).toBeVisible();
+});
+
+test("order combo editor searches items before saving a swap", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await signInAsStaff(context, baseURL);
+  const orderId = "00000000-0000-4000-8000-000000000001";
+  const groupId = "00000000-0000-4000-8000-000000000401";
+  const comboId = "00000000-0000-4000-8000-000000000402";
+  const jacketComponentId = "00000000-0000-4000-8000-000000000403";
+  const hoodieComponentId = "00000000-0000-4000-8000-000000000404";
+  const jacketBlack = "00000000-0000-4000-8000-000000000405";
+  const hoodieGrey = "00000000-0000-4000-8000-000000000406";
+  const hoodieOlive = "00000000-0000-4000-8000-000000000407";
+  const selection = (
+    componentId: string,
+    selectionIndex: number,
+    variantId: string,
+    productName: string,
+    color: string,
+  ) => ({
+    componentId,
+    selectionIndex,
+    variantId,
+    productName,
+    color,
+    sizeLabel: "M",
+    unitPriceBdt: 900,
+    compareAtPriceBdt: null,
+  });
+  const option = (variantId: string, color: string) => ({
+    variantId,
+    color,
+    sizeLabel: "M",
+    price: { amountBdt: 900 },
+    compareAtPrice: null,
+    inStock: true,
+    availableQuantity: 5,
+  });
+  const selections = [
+    selection(jacketComponentId, 0, jacketBlack, "Jacket", "Black"),
+    selection(hoodieComponentId, 1, hoodieGrey, "Hoodie", "Grey"),
+  ];
+  const order = {
+    id: orderId,
+    reference: "ORD-026-00001",
+    currency: "BDT",
+    status: "pending",
+    paymentMethod: "cod",
+    collectionStatus: "uncollected",
+    collectedAmountBdt: null,
+    fulfillmentStatus: "not_started",
+    courierHandoff: null,
+    lines: selections.map((item) => ({
+      variantId: item.variantId,
+      selectionIndex: item.selectionIndex,
+      comboGroupId: groupId,
+      acceptedQuantity: null,
+      productName: item.productName,
+      color: item.color,
+      sizeLabel: item.sizeLabel,
+      quantity: 1,
+      unitPriceBdt: 900,
+      compareAtPriceBdt: null,
+      grossAmountBdt: 900,
+    })),
+    merchandiseGrossBdt: 1800,
+    manualDiscountBdt: 0,
+    delivery: {
+      tariffVersion: "E2E_TARIFF",
+      effectiveFrom: "2026-01-01",
+      zone: "inside_dhaka",
+      grossAmountBdt: 120,
+    },
+    totalBdt: 1920,
+    codAmountDueBdt: 1920,
+    comboGroups: [
+      {
+        id: groupId,
+        productId: comboId,
+        comboRevision: 1,
+        comboName: "Search E2E Combo",
+        selectionMode: "mix_sizes_and_colors",
+        quantity: 1,
+        unitPriceBdt: 1800,
+        grossAmountBdt: 1800,
+        deliveryOutcome: "pending",
+        outcomeReason: null,
+        acceptedComponents: [],
+        selections,
+      },
+    ],
+    cancellationReason: null,
+    cancelledAt: null,
+    address: {
+      recipientName: "E2E Order Customer",
+      phone: "+8801712345678",
+      geographyVersion: "E2E_GEOGRAPHY_V1",
+      divisionId: testDivisionId,
+      divisionName: "Dhaka",
+      districtId: testDistrictId,
+      districtName: "Dhaka District",
+      upazilaId: null,
+      upazilaName: null,
+      doorstepDetails: "House 12, Road 5",
+      street: null,
+      house: null,
+      postalCode: null,
+      instructions: null,
+    },
+    createdAt: "2026-10-08T12:00:00.000Z",
+    guestAccessExpiresAt: null,
+    availableStatusActions: ["confirmed"],
+    canEditItems: false,
+    canEditDiscount: true,
+    canEditCombos: true,
+  };
+  let selectionsRequest: Record<string, unknown> | null = null;
+
+  await page.route(`**/api/v1/orders/manage/${orderId}`, async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(order),
+    });
+  });
+  await page.route(
+    `**/api/v1/orders/manage/${orderId}/combos/${groupId}/options`,
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          groupId,
+          combo: {
+            selectionMode: "mix_sizes_and_colors",
+            price: { amountBdt: 1800 },
+            compareAtPrice: null,
+            itemCount: 2,
+            revision: 1,
+            components: [
+              {
+                id: jacketComponentId,
+                productId: "00000000-0000-4000-8000-000000000408",
+                productName: "Jacket",
+                fixedColor: null,
+                variants: [option(jacketBlack, "Black")],
+              },
+              {
+                id: hoodieComponentId,
+                productId: "00000000-0000-4000-8000-000000000409",
+                productName: "Hoodie",
+                fixedColor: null,
+                variants: [
+                  option(hoodieGrey, "Grey"),
+                  option(hoodieOlive, "Olive"),
+                ],
+              },
+            ],
+          },
+        }),
+      });
+    },
+  );
+  await page.route(
+    `**/api/v1/orders/manage/${orderId}/combos/${groupId}/selections`,
+    async (route) => {
+      selectionsRequest = route.request().postDataJSON() as Record<
+        string,
+        unknown
+      >;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(order),
+      });
+    },
+  );
+
+  await page.goto("/admin/orders");
+  await page
+    .getByRole("table", { name: "Orders" })
+    .getByRole("button", { name: "ORD-026-00001", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Change items in Search E2E Combo" })
+    .click();
+  await page.getByLabel("Item 2", { exact: true }).click();
+  const search = page.getByRole("combobox", { name: "Search items..." });
+  await search.fill("zzz");
+  await expect(page.getByText("No matching items.")).toBeVisible();
+  await search.fill("olive");
+  await expect(page.getByRole("option", { name: /Grey/ })).toHaveCount(0);
+  await page.getByRole("option", { name: /Olive/ }).click();
+  await expect(page.getByLabel("Item 2", { exact: true })).toHaveText(
+    /Hoodie · Olive · M/,
+  );
+  await page.getByRole("button", { name: "Save items" }).click();
+
+  await expect
+    .poll(() => selectionsRequest)
+    .toMatchObject({
+      expectedVariantIds: [jacketBlack, hoodieGrey],
+      selections: [
+        { componentId: jacketComponentId, variantId: jacketBlack },
+        { componentId: hoodieComponentId, variantId: hoodieOlive },
+      ],
+    });
 });
 
 test("Orders follows API pagination, search, empty, and error states", async ({

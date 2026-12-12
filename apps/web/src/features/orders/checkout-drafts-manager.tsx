@@ -18,6 +18,7 @@ import {
 } from "@/components/admin/admin-data-table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SearchableSelect } from "@/components/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Sheet,
@@ -478,65 +479,60 @@ function CheckoutDraftSheet({
                     }
                   />
                 </label>
-                <label className="grid gap-1 text-sm">
-                  Division
-                  <select
-                    className="h-10 rounded-md border border-input bg-background px-3"
-                    value={form.divisionId}
-                    onChange={(event) =>
+                <div className="grid gap-1 text-sm">
+                  <label htmlFor="draft-division">Division</label>
+                  <SearchableSelect
+                    id="draft-division"
+                    onValueChange={(value) =>
                       changeForm({
-                        divisionId: event.target.value,
+                        divisionId: value ?? "",
                         districtId: "",
                         upazilaId: "",
                       })
                     }
-                  >
-                    <option value="">Choose division</option>
-                    {divisions.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="grid gap-1 text-sm">
-                  District
-                  <select
-                    className="h-10 rounded-md border border-input bg-background px-3"
-                    value={form.districtId}
-                    onChange={(event) =>
-                      changeForm({
-                        districtId: event.target.value,
-                        upazilaId: "",
-                      })
+                    options={divisions.map((item) => ({
+                      value: item.id,
+                      label: item.name,
+                    }))}
+                    placeholder="Choose division"
+                    searchPlaceholder="Search divisions..."
+                    value={form.divisionId || null}
+                  />
+                </div>
+                <div className="grid gap-1 text-sm">
+                  <label htmlFor="draft-district">District</label>
+                  <SearchableSelect
+                    id="draft-district"
+                    onValueChange={(value) =>
+                      changeForm({ districtId: value ?? "", upazilaId: "" })
                     }
-                  >
-                    <option value="">Choose district</option>
-                    {districts.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    options={districts.map((item) => ({
+                      value: item.id,
+                      label: item.name,
+                    }))}
+                    placeholder="Choose district"
+                    searchPlaceholder="Search districts..."
+                    value={form.districtId || null}
+                  />
+                </div>
                 {upazilas.length > 0 && (
-                  <label className="grid gap-1 text-sm">
-                    Upazila
-                    <select
-                      className="h-10 rounded-md border border-input bg-background px-3"
-                      value={form.upazilaId}
-                      onChange={(event) =>
-                        changeForm({ upazilaId: event.target.value })
+                  <div className="grid gap-1 text-sm">
+                    <label htmlFor="draft-upazila">Upazila</label>
+                    <SearchableSelect
+                      id="draft-upazila"
+                      noneLabel="No upazila"
+                      onValueChange={(value) =>
+                        changeForm({ upazilaId: value ?? "" })
                       }
-                    >
-                      <option value="">Choose if applicable</option>
-                      {upazilas.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      options={upazilas.map((item) => ({
+                        value: item.id,
+                        label: item.name,
+                      }))}
+                      placeholder="Choose if applicable"
+                      searchPlaceholder="Search upazilas..."
+                      value={form.upazilaId || null}
+                    />
+                  </div>
                 )}
                 <label className="grid gap-1 text-sm">
                   Delivery address

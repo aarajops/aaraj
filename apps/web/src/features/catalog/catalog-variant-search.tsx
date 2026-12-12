@@ -9,13 +9,7 @@ import {
 } from "@aaraj/contracts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SearchableSelect } from "@/components/searchable-select";
 import { formatBdtPrice } from "@/lib/currency";
 import {
   fetchManagedProductDetail,
@@ -314,48 +308,47 @@ export function CatalogVariantSearch({
             </p>
           )}
           {activeProduct && activeProduct.variants.length > 0 && (
-            <Select
+            <SearchableSelect
+              aria-label="Choose a product variant"
               disabled={disabled}
               onValueChange={(value) => {
-                if (typeof value === "string") selectVariant(value);
+                if (value) selectVariant(value);
               }}
-            >
-              <SelectTrigger aria-label="Choose a product variant">
-                <SelectValue placeholder="Choose color and size" />
-              </SelectTrigger>
-              <SelectContent>
-                {activeProduct.variants.map((variant) => {
-                  const existingVariant = existingVariants.find(
-                    ({ variantId }) => variantId === variant.id,
-                  );
-                  const unavailable =
-                    !variant.isActive || variant.price === null;
-                  const quantityLimitReached =
-                    (existingVariant?.quantity ?? 0) >=
-                    MAX_CART_QUANTITY_PER_VARIANT;
-                  const orderLimitReached =
-                    !existingVariant && lineLimitReached;
-                  return (
-                    <SelectItem
-                      disabled={
-                        unavailable || quantityLimitReached || orderLimitReached
-                      }
-                      key={variant.id}
-                      value={variant.id}
-                    >
-                      {variant.color} · {variant.sizeLabel}
-                      {variant.price !== null
-                        ? ` · ${formatBdtPrice({ amountBdt: existingVariant?.unitPriceBdt ?? variant.price.amountBdt })}`
-                        : " · Unavailable"}
-                      {existingVariant
-                        ? ` · On order · Qty ${existingVariant.quantity}`
-                        : ""}
-                      {quantityLimitReached ? " · Maximum quantity" : ""}
-                    </SelectItem>
-                  );
-                })}
-              </SelectContent>
-            </Select>
+              options={activeProduct.variants.map((variant) => {
+                const existingVariant = existingVariants.find(
+                  ({ variantId }) => variantId === variant.id,
+                );
+                const unavailable = !variant.isActive || variant.price === null;
+                const quantityLimitReached =
+                  (existingVariant?.quantity ?? 0) >=
+                  MAX_CART_QUANTITY_PER_VARIANT;
+                const orderLimitReached = !existingVariant && lineLimitReached;
+                return {
+                  value: variant.id,
+                  label: [
+                    `${variant.color} · ${variant.sizeLabel}`,
+                    variant.price !== null
+                      ? formatBdtPrice({
+                          amountBdt:
+                            existingVariant?.unitPriceBdt ??
+                            variant.price.amountBdt,
+                        })
+                      : "Unavailable",
+                    existingVariant
+                      ? `On order · Qty ${existingVariant.quantity}`
+                      : null,
+                    quantityLimitReached ? "Maximum quantity" : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                  disabled:
+                    unavailable || quantityLimitReached || orderLimitReached,
+                };
+              })}
+              placeholder="Choose color and size"
+              searchPlaceholder="Search colors and sizes..."
+              value={null}
+            />
           )}
           {activeProduct?.variants.length === 0 && (
             <p className="text-sm text-muted-foreground">

@@ -52,6 +52,7 @@ import {
   uploadStorefrontBannerAsset,
 } from "@/features/storefront/admin/storefront-management-client";
 import { revalidateStorefrontBanners } from "@/features/storefront/admin/storefront-banner-actions";
+import { SearchableSelect } from "@/components/searchable-select";
 import {
   Select,
   SelectContent,
@@ -468,23 +469,19 @@ function AssetField({
   return (
     <Field>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Select
-        value={value ?? "__none__"}
-        onValueChange={(next) => onSelect(next === "__none__" ? null : next)}
+      <SearchableSelect
+        aria-invalid={Boolean(error)}
         disabled={disabled}
-      >
-        <SelectTrigger id={id} aria-invalid={Boolean(error)}>
-          <SelectValue placeholder="Choose an uploaded image" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="__none__">No image</SelectItem>
-          {assets.map((asset) => (
-            <SelectItem key={asset.id} value={asset.id}>
-              {formatDateTime(asset.createdAt)} · {asset.width} × {asset.height}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        id={id}
+        noneLabel="No image"
+        onValueChange={onSelect}
+        options={assets.map((asset) => ({
+          value: asset.id,
+          label: `${formatDateTime(asset.createdAt)} · ${asset.width} × ${asset.height}`,
+        }))}
+        searchPlaceholder="Search uploaded images..."
+        value={value}
+      />
       {error && <FieldError>{error}</FieldError>}
       <FieldLabel htmlFor={inputId}>Upload new {target} image</FieldLabel>
       <Input

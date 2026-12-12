@@ -8,13 +8,7 @@ import {
   FieldError,
   FieldLabel,
 } from "@/components/ui/field";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SearchableSelect } from "@/components/searchable-select";
 
 const fieldClassName =
   "h-auto w-full rounded-md border border-input bg-background px-3 py-2.5 text-base text-foreground md:text-base";
@@ -58,56 +52,30 @@ export function CatalogCategorySelect({
       <FieldLabel id={`${id}-label`} htmlFor={id}>
         {label}
       </FieldLabel>
-      <Select
+      <SearchableSelect
+        aria-describedby={errorMessage ? `${id}-error` : undefined}
+        aria-invalid={Boolean(errorMessage)}
+        aria-labelledby={`${id}-label`}
+        className={fieldClassName}
         disabled={categories.length === 0}
-        items={[
-          { label: emptyLabel, value: null },
-          ...categories.map((category) => ({
-            label: category.isActive
-              ? category.path
-              : `${category.path} (inactive)`,
-            value: category.id,
-            disabled:
-              !category.isActive ||
-              (!allowParentCategories && !category.isLeaf),
-          })),
-        ]}
+        id={id}
         name={name}
+        noneLabel={emptyLabel}
+        onBlur={onBlur}
+        onValueChange={(selectedValue) => onChange(selectedValue ?? "")}
+        options={categories.map((category) => ({
+          value: category.id,
+          label: category.isActive
+            ? category.path
+            : `${category.path} (inactive)`,
+          disabled:
+            !category.isActive || (!allowParentCategories && !category.isLeaf),
+        }))}
+        ref={triggerRef}
         required={required}
+        searchPlaceholder="Search categories..."
         value={value || null}
-        onValueChange={(selectedValue) =>
-          onChange(typeof selectedValue === "string" ? selectedValue : "")
-        }
-      >
-        <SelectTrigger
-          className={fieldClassName}
-          id={id}
-          aria-labelledby={`${id}-label`}
-          aria-describedby={errorMessage ? `${id}-error` : undefined}
-          aria-invalid={Boolean(errorMessage)}
-          ref={triggerRef}
-          onBlur={onBlur}
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={null}>{emptyLabel}</SelectItem>
-          {categories.map((category) => (
-            <SelectItem
-              key={category.id}
-              value={category.id}
-              disabled={
-                !category.isActive ||
-                (!allowParentCategories && !category.isLeaf)
-              }
-            >
-              {category.isActive
-                ? category.path
-                : `${category.path} (inactive)`}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      />
       {errorMessage && (
         <FieldError id={`${id}-error`}>{errorMessage}</FieldError>
       )}

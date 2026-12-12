@@ -58,13 +58,7 @@ import {
   readApiErrorResponse,
 } from "@/lib/api-error-response";
 import { hasDirtyFieldsExcept } from "@/lib/form-dirty-state";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SearchableSelect } from "@/components/searchable-select";
 
 const fieldClassName =
   "h-auto w-full rounded-md border border-input bg-background px-3 py-2.5 text-base text-foreground md:text-base";
@@ -364,35 +358,22 @@ export function CategoryManager({
           name="parentId"
           render={({ field, fieldState }) => (
             <>
-              <Select
-                items={[{ label: "Top level", value: null }, ...parentOptions]}
-                name={field.name}
-                value={field.value || null}
-                onValueChange={(value) =>
-                  field.onChange(typeof value === "string" ? value : "")
+              <SearchableSelect
+                aria-describedby={
+                  fieldState.error ? "category-parent-error" : undefined
                 }
-              >
-                <SelectTrigger
-                  id="category-parent"
-                  aria-labelledby="category-parent-label"
-                  aria-describedby={
-                    fieldState.error ? "category-parent-error" : undefined
-                  }
-                  aria-invalid={Boolean(fieldState.error)}
-                  ref={field.ref}
-                  onBlur={field.onBlur}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={null}>Top level</SelectItem>
-                  {parentOptions.map((category) => (
-                    <SelectItem key={category.value} value={category.value}>
-                      {category.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                aria-invalid={Boolean(fieldState.error)}
+                aria-labelledby="category-parent-label"
+                id="category-parent"
+                name={field.name}
+                noneLabel="Top level"
+                onBlur={field.onBlur}
+                onValueChange={(value) => field.onChange(value ?? "")}
+                options={parentOptions}
+                ref={field.ref}
+                searchPlaceholder="Search categories..."
+                value={field.value || null}
+              />
               {fieldState.error && (
                 <FieldError id="category-parent-error">
                   {fieldState.error.message}

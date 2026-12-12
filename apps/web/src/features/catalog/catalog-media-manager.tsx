@@ -26,13 +26,7 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { SortableList } from "@/components/dnd/sortable-list";
 import { toast } from "@/components/ui/toast";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SearchableSelect } from "@/components/searchable-select";
 import {
   deleteCatalogProductMedia,
   fetchManagedProductMedia,
@@ -73,7 +67,6 @@ type Operation =
 
 const fileFieldClassName =
   "h-auto w-full rounded-md border border-input bg-background px-3 py-2.5 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-sm file:font-medium";
-const allVariantsValue = "all";
 
 interface MediaListResult {
   media: CatalogMedia[] | null;
@@ -549,27 +542,18 @@ export function CatalogMediaManager({
               <FieldLabel htmlFor="catalog-media-variant">
                 Variant association
               </FieldLabel>
-              <Select
+              <SearchableSelect
                 disabled={operation !== null || hasPendingUploadCommands}
-                onValueChange={(value) =>
-                  setVariantId(value === allVariantsValue ? "" : (value ?? ""))
-                }
-                value={variantId || allVariantsValue}
-              >
-                <SelectTrigger id="catalog-media-variant">
-                  <SelectValue placeholder="All product variants" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={allVariantsValue}>
-                    All product variants
-                  </SelectItem>
-                  {activeVariants.map((variant) => (
-                    <SelectItem key={variant.id} value={variant.id}>
-                      {variant.color} · {variant.sizeLabel}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                id="catalog-media-variant"
+                noneLabel="All product variants"
+                onValueChange={(value) => setVariantId(value ?? "")}
+                options={activeVariants.map((variant) => ({
+                  value: variant.id,
+                  label: `${variant.color} · ${variant.sizeLabel}`,
+                }))}
+                searchPlaceholder="Search colors and sizes..."
+                value={variantId || null}
+              />
             </Field>
           </div>
 

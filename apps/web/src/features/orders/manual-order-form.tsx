@@ -20,6 +20,7 @@ import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { SearchableSelect } from "@/components/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
 import { fetchBangladeshGeography } from "@/features/cart/quote-client";
 import { searchManualOrderAccounts } from "@/features/customers/customers-client";
@@ -603,39 +604,40 @@ export function ManualOrderForm() {
               </p>
             )}
           </label>
-          <label className="grid gap-2 text-sm font-medium">
-            Division
-            <select
+          <div className="grid gap-2 text-sm font-medium">
+            <label htmlFor="manual-order-division">Division</label>
+            <SearchableSelect
               aria-invalid={Boolean(errors.address?.divisionId)}
               aria-describedby={
                 errors.address?.divisionId
                   ? "manual-order-division-error"
                   : undefined
               }
-              className="h-9 rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50"
               disabled={!geography}
               id="manual-order-division"
-              {...register("address.divisionId", {
-                onChange: () => {
-                  setValue("address.districtId", "", {
-                    shouldDirty: true,
-                    shouldValidate: true,
-                  });
-                  setValue("address.upazilaId", "", {
-                    shouldDirty: true,
-                    shouldValidate: true,
-                  });
-                  setErrorMessage(null);
-                },
-              })}
-            >
-              <option value="">Choose division</option>
-              {divisionOptions.map((location) => (
-                <option key={location.id} value={location.id}>
-                  {location.name}
-                </option>
-              ))}
-            </select>
+              onValueChange={(value) => {
+                setValue("address.divisionId", value ?? "", {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+                setValue("address.districtId", "", {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+                setValue("address.upazilaId", "", {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+                setErrorMessage(null);
+              }}
+              options={divisionOptions.map((location) => ({
+                value: location.id,
+                label: location.name,
+              }))}
+              placeholder="Choose division"
+              searchPlaceholder="Search divisions..."
+              value={address.divisionId || null}
+            />
             {errors.address?.divisionId?.message && (
               <p
                 className="text-sm text-destructive"
@@ -645,36 +647,37 @@ export function ManualOrderForm() {
                 {errors.address.divisionId.message}
               </p>
             )}
-          </label>
-          <label className="grid gap-2 text-sm font-medium">
-            District
-            <select
+          </div>
+          <div className="grid gap-2 text-sm font-medium">
+            <label htmlFor="manual-order-district">District</label>
+            <SearchableSelect
               aria-invalid={Boolean(errors.address?.districtId)}
               aria-describedby={
                 errors.address?.districtId
                   ? "manual-order-district-error"
                   : undefined
               }
-              className="h-9 rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50"
               disabled={!address.divisionId}
               id="manual-order-district"
-              {...register("address.districtId", {
-                onChange: () => {
-                  setValue("address.upazilaId", "", {
-                    shouldDirty: true,
-                    shouldValidate: true,
-                  });
-                  setErrorMessage(null);
-                },
-              })}
-            >
-              <option value="">Choose district</option>
-              {districtOptions.map((location) => (
-                <option key={location.id} value={location.id}>
-                  {location.name}
-                </option>
-              ))}
-            </select>
+              onValueChange={(value) => {
+                setValue("address.districtId", value ?? "", {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+                setValue("address.upazilaId", "", {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+                setErrorMessage(null);
+              }}
+              options={districtOptions.map((location) => ({
+                value: location.id,
+                label: location.name,
+              }))}
+              placeholder="Choose district"
+              searchPlaceholder="Search districts..."
+              value={address.districtId || null}
+            />
             {errors.address?.districtId?.message && (
               <p
                 className="text-sm text-destructive"
@@ -684,25 +687,29 @@ export function ManualOrderForm() {
                 {errors.address.districtId.message}
               </p>
             )}
-          </label>
-          <label className="grid gap-2 text-sm font-medium">
-            Upazila (optional)
-            <select
-              className="h-9 rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50"
+          </div>
+          <div className="grid gap-2 text-sm font-medium">
+            <label htmlFor="manual-order-upazila">Upazila (optional)</label>
+            <SearchableSelect
               disabled={!address.districtId || upazilaOptions.length === 0}
               id="manual-order-upazila"
-              {...register("address.upazilaId", {
-                onChange: () => setErrorMessage(null),
-              })}
-            >
-              <option value="">Choose upazila</option>
-              {upazilaOptions.map((location) => (
-                <option key={location.id} value={location.id}>
-                  {location.name}
-                </option>
-              ))}
-            </select>
-          </label>
+              noneLabel="No upazila"
+              onValueChange={(value) => {
+                setValue("address.upazilaId", value ?? "", {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+                setErrorMessage(null);
+              }}
+              options={upazilaOptions.map((location) => ({
+                value: location.id,
+                label: location.name,
+              }))}
+              placeholder="Choose upazila"
+              searchPlaceholder="Search upazilas..."
+              value={address.upazilaId || null}
+            />
+          </div>
           <label className="grid gap-2 text-sm font-medium sm:col-span-2">
             Street address and delivery instructions
             <Textarea
