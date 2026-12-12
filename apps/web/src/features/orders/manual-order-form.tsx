@@ -11,7 +11,6 @@ import {
   ManualOrderInputSchema,
   type BangladeshGeography,
   type ManualOrderCustomer,
-  type ManualOrderInput,
   type ManualOrderPreview,
 } from "@aaraj/contracts";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -32,6 +31,7 @@ import {
 } from "./orders-client";
 import {
   ManualOrderCatalogPicker,
+  type ManualComboLine,
   type ManualVariantLine,
 } from "./manual-order-catalog-picker";
 
@@ -48,6 +48,7 @@ const manualComboLineFormSchema =
   ManualOrderInputSchema.shape.combos.element.extend({
     productName: z.string().min(1),
     unitPriceBdt: z.number().int().nonnegative(),
+    itemLabels: z.array(z.string()),
   });
 
 const manualOrderFormSchema = z.object({
@@ -62,6 +63,10 @@ const manualOrderFormSchema = z.object({
   }),
   lines: z.array(manualVariantLineFormSchema).max(MAX_CART_LINES),
   combos: z.array(manualComboLineFormSchema).max(MAX_CART_LINES),
+  manualDiscountBdt: z
+    .number({ error: "Enter a whole amount." })
+    .int({ error: "Enter a whole amount." })
+    .min(0, { error: "Enter 0 or more." }),
 });
 
 type ManualOrderFormValues = z.infer<typeof manualOrderFormSchema>;
@@ -86,6 +91,7 @@ const emptyManualOrderForm: ManualOrderFormValues = {
   address: emptyAddress,
   lines: [],
   combos: [],
+  manualDiscountBdt: 0,
 };
 
 export function ManualOrderForm() {
@@ -111,6 +117,7 @@ export function ManualOrderForm() {
   const {
     fields: comboLineFields,
     append: appendComboLine,
+    update: updateComboLine,
     remove: removeComboLine,
   } = useFieldArray({ control, name: "combos" });
   const address = useWatch({ control, name: "address" });
@@ -119,6 +126,7 @@ export function ManualOrderForm() {
     useWatch({ control, name: "lines" }) ?? emptyManualOrderForm.lines;
   const combos =
     useWatch({ control, name: "combos" }) ?? emptyManualOrderForm.combos;
+  const manualDiscountBdt = useWatch({ control, name: "manualDiscountBdt" });
   const [geography, setGeography] = useState<BangladeshGeography | null>(null);
   const [geographyError, setGeographyError] = useState(false);
   const [customerSearch, setCustomerSearch] = useState("");
@@ -128,6 +136,9 @@ export function ManualOrderForm() {
   const [customerLoading, setCustomerLoading] = useState(false);
   const [customerError, setCustomerError] = useState(false);
   const [editingLine, setEditingLine] = useState<ManualVariantLine | null>(
+    null,
+  );
+  const [editingCombo, setEditingCombo] = useState<ManualComboLine | null>(
     null,
   );
   const [previewState, setPreviewState] = useState<PreviewState | null>(null);
@@ -224,8 +235,9 @@ export function ManualOrderForm() {
           selections,
         }),
       ),
+      manualDiscountBdt,
     });
-  }, [address, combos, geography, lines, selectedCustomer]);
+  }, [address, combos, geography, lines, manualDiscountBdt, selectedCustomer]);
   const validInput = inputResult?.success ? inputResult.data : null;
   const requestKey = validInput ? JSON.stringify(validInput) : "";
   const preview =
@@ -315,15 +327,29 @@ export function ManualOrderForm() {
     setErrorMessage(null);
   }
 
-  function addCombo(
-    line: ManualOrderInput["combos"][number],
-    productName: string,
-    unitPriceBdt: number,
-  ) {
-    appendComboLine({ ...line, productName, unitPriceBdt });
+  function addCombo(line: ManualComboLine) {
+    appendComboLine(line);
     setPreviewState(null);
     setAgreedRequestKey("");
     setErrorMessage(null);
+  }
+
+  function updateCombo(line: ManualComboLine) {
+    const index = getValues("combos").findIndex(
+      (item) => item.lineId === line.lineId,
+    );
+    if (index >= 0) updateComboLine(index, line);
+    setEditingCombo(null);
+    setPreviewState(null);
+    setAgreedRequestKey("");
+    setErrorMessage(null);
+  }
+
+  function editCombo(line: ManualComboLine) {
+    setEditingLine(null);
+    setEditingCombo(line);
+    setPreviewState(null);
+    setAgreedRequestKey("");
   }
 
   function removeVariant(variantId: string) {
@@ -337,6 +363,7 @@ export function ManualOrderForm() {
   }
 
   function editVariant(line: ManualVariantLine) {
+    setEditingCombo(null);
     setEditingLine(line);
     setPreviewState(null);
     setAgreedRequestKey("");
@@ -347,6 +374,7 @@ export function ManualOrderForm() {
       (line) => line.lineId === lineId,
     );
     if (index >= 0) removeComboLine(index);
+    if (editingCombo?.lineId === lineId) setEditingCombo(null);
     setPreviewState(null);
     setAgreedRequestKey("");
   }
@@ -718,12 +746,17 @@ export function ManualOrderForm() {
           </p>
         </div>
         <ManualOrderCatalogPicker
+          editingCombo={editingCombo}
           editingLine={editingLine}
           existingVariantQuantities={variantQuantities}
           lineLimitReached={lineLimitReached}
           onAddCombo={addCombo}
           onAddVariant={addVariant}
-          onCancelEdit={() => setEditingLine(null)}
+          onCancelEdit={() => {
+            setEditingLine(null);
+            setEditingCombo(null);
+          }}
+          onUpdateCombo={updateCombo}
           onUpdateVariant={updateVariant}
         />
         {(lines.length > 0 || combos.length > 0) && (
@@ -776,6 +809,11 @@ export function ManualOrderForm() {
                   <p className="text-sm text-muted-foreground">
                     Combo · Qty {line.quantity}
                   </p>
+                  <ul className="mt-1 list-disc pl-5 text-sm text-muted-foreground">
+                    {line.itemLabels.map((label, labelIndex) => (
+                      <li key={labelIndex}>{label}</li>
+                    ))}
+                  </ul>
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
                   <span className="text-sm font-medium">
@@ -783,6 +821,15 @@ export function ManualOrderForm() {
                       amountBdt: line.unitPriceBdt * line.quantity,
                     })}
                   </span>
+                  <Button
+                    aria-label={`Edit ${line.productName} combo`}
+                    onClick={() => editCombo(line)}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    Edit
+                  </Button>
                   <Button
                     aria-label={`Remove ${line.productName} combo`}
                     onClick={() => removeCombo(line.lineId)}
@@ -817,6 +864,26 @@ export function ManualOrderForm() {
             {busy ? "Please wait…" : "Preview current total"}
           </Button>
         </div>
+
+        <label className="grid max-w-xs gap-2 text-sm font-medium">
+          Discount (optional)
+          <Input
+            aria-invalid={Boolean(errors.manualDiscountBdt)}
+            inputMode="numeric"
+            {...register("manualDiscountBdt", {
+              setValueAs: (value: unknown) => {
+                const text = String(value).trim();
+                if (text === "") return 0;
+                return /^\d+$/.test(text) ? Number(text) : Number.NaN;
+              },
+            })}
+          />
+          {errors.manualDiscountBdt && (
+            <span className="text-sm text-destructive" role="alert">
+              {errors.manualDiscountBdt.message}
+            </span>
+          )}
+        </label>
 
         {preview && (
           <div className="grid gap-3 rounded-lg border border-border p-4">
@@ -857,6 +924,13 @@ export function ManualOrderForm() {
                 label="Merchandise"
                 amountBdt={preview.merchandiseGrossBdt}
               />
+              {preview.manualDiscountBdt > 0 && (
+                <PriceRow
+                  label="Discount"
+                  amountBdt={preview.manualDiscountBdt}
+                  negative
+                />
+              )}
               <PriceRow
                 label="Delivery"
                 amountBdt={preview.deliveryAmountBdt}
@@ -917,10 +991,12 @@ export function ManualOrderForm() {
 function PriceRow({
   label,
   amountBdt,
+  negative = false,
   strong = false,
 }: {
   label: string;
   amountBdt: number;
+  negative?: boolean;
   strong?: boolean;
 }) {
   return (
@@ -928,7 +1004,10 @@ function PriceRow({
       className={`flex items-center justify-between gap-3 ${strong ? "text-base font-semibold" : "text-muted-foreground"}`}
     >
       <dt>{label}</dt>
-      <dd>{formatBdtPrice({ amountBdt })}</dd>
+      <dd>
+        {negative ? "−" : ""}
+        {formatBdtPrice({ amountBdt })}
+      </dd>
     </div>
   );
 }
