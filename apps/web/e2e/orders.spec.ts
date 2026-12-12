@@ -303,18 +303,13 @@ test("manual order confirms the server total before creating a COD order", async
   await page
     .getByLabel("Street address and delivery instructions")
     .fill("House 12, Road 5");
-  await page
-    .getByRole("searchbox", { name: "Search published products" })
-    .fill("Manual E2E");
+  await page.getByRole("searchbox", { name: "Add an item" }).fill("Manual E2E");
   await page.getByRole("button", { name: "Manual E2E Jacket" }).click();
-  await chooseSelectOption(page, "Color and size", "Black · M · ৳3,000");
-  await page.getByRole("button", { name: "Add item" }).click();
-  await page
-    .getByRole("button", { name: "Edit Manual E2E Jacket Black M" })
-    .click();
-  await chooseSelectOption(page, "Color and size", "Black · L · ৳3,000");
-  await page.getByRole("button", { name: "Update item" }).click();
-  await expect(page.getByText("Black · L · Qty 1")).toBeVisible();
+  await expect(
+    page.getByText("Choose a size or color for every item."),
+  ).toBeVisible();
+  await chooseSelectOption(page, "Color and size", "Black · M");
+  await chooseSelectOption(page, "Color and size", "Black · L");
   await page.getByLabel("Discount (optional)").fill("1,000");
   await expect(page.getByText("Enter a whole amount.")).toBeVisible();
   await expect(
@@ -451,9 +446,7 @@ async function openManualComboPicker(page: Page) {
   await page
     .getByLabel("Street address and delivery instructions")
     .fill("House 12, Road 5");
-  await page
-    .getByRole("searchbox", { name: "Search published products" })
-    .fill("Manual E2E");
+  await page.getByRole("searchbox", { name: "Add an item" }).fill("Manual E2E");
   await page.getByRole("button", { name: "Manual E2E Combo" }).click();
 }
 
@@ -492,25 +485,9 @@ test("manual order edits a combo's items across sizes before previewing", async 
   });
 
   await openManualComboPicker(page);
-  await chooseSelectOption(page, "Item 1", /^Black · M/);
-  await chooseSelectOption(page, "Item 2", /^Grey · M/);
-  await page.getByRole("button", { name: /^Add combo/ }).click();
-  await expect(page.getByText("Hoodie · Grey · M")).toBeVisible();
-
-  await page
-    .getByRole("button", { name: "Edit Manual E2E Combo combo" })
-    .click();
-  await expect(page.getByLabel("Item 2", { exact: true })).toHaveText(
-    /Hoodie · Grey · M/,
-  );
-  await chooseSelectOption(page, "Item 2", /^Grey · L/);
-  await page.getByRole("button", { name: /^Update combo/ }).click();
-  await expect(page.getByText("Hoodie · Grey · L")).toBeVisible();
-  await expect(page.getByText("Hoodie · Grey · M")).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Edit Manual E2E Combo combo" }),
-  ).toHaveCount(1);
-
+  await chooseSelectOption(page, "Item 1", "Jacket · Black · M");
+  await chooseSelectOption(page, "Item 2", "Hoodie · Grey · M");
+  await chooseSelectOption(page, "Item 2", "Hoodie · Grey · L");
   await page.getByRole("button", { name: "Preview current total" }).click();
   await expect(page.getByText("Preview stopped by the test.")).toBeVisible();
   expect(previewRequest).toMatchObject({
@@ -541,13 +518,12 @@ test("manual order matches combo sizes regardless of letter case", async ({
   ]);
 
   await openManualComboPicker(page);
-  await chooseSelectOption(page, "Size", "M");
-  await chooseSelectOption(page, "Item 1", /^Black · M/);
-  await page.getByLabel("Item 2", { exact: true }).click();
-  await expect(page.getByRole("option", { name: /^Grey · L/ })).toHaveCount(0);
-  await page.getByRole("option", { name: /^Grey · m/ }).click();
-  await page.getByRole("button", { name: /^Add combo/ }).click();
-  await expect(page.getByText("Hoodie · Grey · m")).toBeVisible();
+  await page.getByRole("button", { name: "M", exact: true }).click();
+  await chooseSelectOption(page, "Item 1", "Jacket · Black");
+  await chooseSelectOption(page, "Item 2", "Hoodie · Grey");
+  await expect(
+    page.getByRole("button", { name: "Preview current total" }),
+  ).toBeEnabled();
 });
 
 const sheetOrderId = "00000000-0000-4000-8000-000000000001";
@@ -591,14 +567,14 @@ function sheetCombo(
 
 const ashCoffee = sheetCombo(
   sheetProducts.ashCoffee,
-  "Combo Ash & Coffee",
+  "Sheet E2E Combo – Ash & Coffee",
   1680,
   ["Ash", "Coffee"],
   0,
 );
 const coffeeAsh = sheetCombo(
   sheetProducts.coffeeAsh,
-  "Combo Coffee & Ash",
+  "Sheet E2E Combo – Coffee & Ash",
   1780,
   ["Coffee", "Ash"],
   3,
@@ -611,7 +587,7 @@ async function openOrderItemsEditor(page: Page) {
     { ...coffeeAsh, productType: "combo" },
     {
       id: sheetProducts.shirt,
-      name: "Combo Extra Shirt",
+      name: "Sheet E2E Shirt",
       priceBdt: 500,
       productType: "single",
       components: null,
@@ -669,11 +645,19 @@ async function openOrderItemsEditor(page: Page) {
               },
             }
           : {
-              products: products.map((item) => ({
-                ...item,
-                components: undefined,
-                thumbnail: null,
-              })),
+              products: products
+                .filter(({ name }) =>
+                  name
+                    .toLowerCase()
+                    .includes(
+                      (url.searchParams.get("search") ?? "").toLowerCase(),
+                    ),
+                )
+                .map((item) => ({
+                  ...item,
+                  components: undefined,
+                  thumbnail: null,
+                })),
               limit: 10,
               offset: 0,
               hasMore: false,
@@ -804,28 +788,27 @@ test("order sheet switches a fixed combo, changes quantity, and adds an item", a
 }) => {
   await signInAsStaff(context, baseURL);
   const editor = await openOrderItemsEditor(page);
+  const save = page.getByRole("button", { name: "Save", exact: true });
 
-  await page
-    .getByRole("button", { name: "Edit Combo Ash & Coffee combo" })
-    .click();
-  await expect(page.getByRole("button", { name: "Save items" })).toBeDisabled();
   await page.getByRole("button", { name: "Change product" }).click();
-  const search = page.getByRole("searchbox", {
-    name: "Search published products",
-  });
-  await search.fill("combo");
-  await page.getByRole("button", { name: /Combo Coffee & Ash/ }).click();
-  await chooseSelectOption(page, "Size", "L");
-  await expect(page.getByText("Sweatshirt · Coffee · 3 left")).toBeVisible();
-  await page.getByLabel("Combo quantity").fill("2");
-  await page.getByRole("button", { name: "Update combo" }).click();
+  await expect(
+    page.getByRole("button", { name: /Sheet E2E Shirt/ }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: /Combo – Coffee & Ash/ }).click();
+  await expect(
+    page.getByRole("button", { name: "M", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("৳1,800")).toBeVisible();
+  await page.getByRole("button", { name: "L", exact: true }).click();
+  await page.getByRole("button", { name: "Increase quantity" }).click();
 
-  await search.fill("shirt");
-  await page.getByRole("button", { name: /Combo Extra Shirt/ }).click();
-  await chooseSelectOption(page, "Color and size", "White · M · ৳500");
   await page.getByRole("button", { name: "Add item" }).click();
+  await page.getByRole("searchbox", { name: "Add an item" }).fill("shirt");
+  await page.getByRole("button", { name: /Sheet E2E Shirt/ }).click();
+  await expect(save).toBeDisabled();
+  await chooseSelectOption(page, "Color and size", "White · M");
   await expect(page.getByText("৳4,080")).toBeVisible();
-  await page.getByRole("button", { name: "Save items" }).click();
+  await save.click();
 
   await expect.poll(editor.saveRequest).toEqual({
     lines: [{ variantId: shirtVariantId, quantity: 1 }],
@@ -854,27 +837,29 @@ test("order sheet reuses stock the order holds and never saves an empty order", 
 }) => {
   await signInAsStaff(context, baseURL);
   await openOrderItemsEditor(page);
+  const save = page.getByRole("button", { name: "Save", exact: true });
+
+  await expect(page.getByText("1 in stock")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "M", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "L", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Increase quantity" }),
+  ).toBeDisabled();
+  await expect(save).toBeEnabled();
 
   await page
-    .getByRole("button", { name: "Edit Combo Ash & Coffee combo" })
-    .click();
-  await expect(page.getByText("Jacket · Coffee · 1 left")).toBeVisible();
-  const update = page.getByRole("button", { name: "Update combo" });
-  await expect(update).toBeEnabled();
-  await chooseSelectOption(page, "Size", "L");
-  await expect(page.getByText("Jacket · Coffee · 0 left")).toBeVisible();
-  await expect(update).toBeDisabled();
-  await page.getByRole("button", { name: "Cancel edit" }).click();
-
-  await page
-    .getByRole("button", { name: "Remove Combo Ash & Coffee combo" })
+    .getByRole("button", { name: "Remove Sheet E2E Combo – Ash & Coffee" })
     .click();
   await expect(
     page.getByText("Add at least one item, or cancel the order instead."),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save items" })).toBeDisabled();
+  await expect(save).toBeDisabled();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(page.getByText("Sold as a complete set. · Qty 1")).toBeVisible();
+  await expect(page.getByText("Combo · Qty 1")).toBeVisible();
 });
 
 test("Orders follows API pagination, search, empty, and error states", async ({
