@@ -13,6 +13,16 @@ const RANGE_DAYS: Record<DashboardRange, number> = {
   "90d": 90,
 };
 
+const READ_ONLY_SNAPSHOT = sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY`;
+const DHAKA_TODAY = sql`date_trunc('day', now() AT TIME ZONE 'Asia/Dhaka')::date`;
+
+export type DailyBriefing = {
+  reportDate: string;
+  asOf: string;
+  ordersPlacedToday: number;
+  awaitingPathaoBooking: number;
+};
+
 @Injectable()
 export class DashboardService {
   constructor(private readonly database: DatabaseService) {}
@@ -20,15 +30,13 @@ export class DashboardService {
   async getOverview(range: DashboardRange): Promise<DashboardOverview> {
     const days = RANGE_DAYS[range];
     return this.database.db.transaction(async (transaction) => {
-      await transaction.execute(
-        sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY`,
-      );
+      await transaction.execute(READ_ONLY_SNAPSHOT);
 
       const summaryResult = await transaction.execute(sql`
           WITH settings AS (
             SELECT
               ${days}::integer AS days,
-              date_trunc('day', now() AT TIME ZONE 'Asia/Dhaka')::date AS local_today
+              ${DHAKA_TODAY} AS local_today
           ), bounds AS (
             SELECT
               local_today - (days - 1) AS from_date,
@@ -95,7 +103,7 @@ export class DashboardService {
           WITH settings AS (
             SELECT
               ${days}::integer AS days,
-              date_trunc('day', now() AT TIME ZONE 'Asia/Dhaka')::date AS local_today
+              ${DHAKA_TODAY} AS local_today
           ), bounds AS (
             SELECT
               local_today - (days - 1) AS from_date,
@@ -144,9 +152,9 @@ export class DashboardService {
       const productResult = await transaction.execute(sql`
           WITH bounds AS (
             SELECT
-              (date_trunc('day', now() AT TIME ZONE 'Asia/Dhaka')::date
+              (${DHAKA_TODAY}
                 - (${days}::integer - 1))::timestamp AT TIME ZONE 'Asia/Dhaka' AS start_at,
-              (date_trunc('day', now() AT TIME ZONE 'Asia/Dhaka')::date
+              (${DHAKA_TODAY}
                 + 1)::timestamp AT TIME ZONE 'Asia/Dhaka' AS end_at
           )
           SELECT
@@ -220,6 +228,48 @@ export class DashboardService {
       const parsed = DashboardOverviewSchema.safeParse(result);
       if (!parsed.success) throw dashboardUnavailable();
       return parsed.data;
+    });
+  }
+
+  async getDailyBriefing(): Promise<DailyBriefing> {
+    return this.database.db.transaction(async (transaction) => {
+      await transaction.execute(READ_ONLY_SNAPSHOT);
+      const result = await transaction.execute(sql`
+          SELECT
+            to_char(now() AT TIME ZONE 'Asia/Dhaka', 'FMDD Mon YYYY') AS report_date,
+            to_char(now() AT TIME ZONE 'Asia/Dhaka', 'FMHH12:MI AM') AS as_of,
+            (
+              SELECT count(*)
+              FROM orders.order_header AS order_row
+              WHERE order_row.created_at >= ${DHAKA_TODAY}::timestamp AT TIME ZONE 'Asia/Dhaka'
+                AND order_row.created_at <= now()
+            )::text AS orders_placed_today,
+            (
+              SELECT count(*)
+              FROM orders.order_header AS order_row
+              WHERE order_row.status = 'confirmed'
+                AND order_row.fulfillment_status = 'awaiting_dispatch'
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM orders.pathao_booking_claim AS claim
+                  WHERE claim.order_id = order_row.id
+                )
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM delivery.pathao_booking AS booking
+                  WHERE booking.order_id = order_row.id
+                    AND booking.status <> 'cancelled'
+                )
+            )::text AS awaiting_pathao_booking
+        `);
+      const row = result.rows[0];
+      if (!row) throw dashboardUnavailable();
+      return {
+        reportDate: String(row.report_date),
+        asOf: String(row.as_of),
+        ordersPlacedToday: nonnegativeMetric(row.orders_placed_today),
+        awaitingPathaoBooking: nonnegativeMetric(row.awaiting_pathao_booking),
+      };
     });
   }
 }

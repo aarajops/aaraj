@@ -36,3 +36,20 @@ index. The current live operations counters use one aggregate scan over the
 current order table. Keep this as a live read model while query volume is small;
 add a summary table only if production query measurements show that this view
 is slow.
+
+## Daily briefing
+
+The [daily Telegram briefing](aaraj-production-hosting.md#daily-telegram-briefing)
+reports two counts from one read-only snapshot:
+
+- **Orders placed today:** orders created from Dhaka midnight to the report
+  time, including later cancellations.
+- **Awaiting Pathao booking in Admin:** `confirmed` orders of any age that are
+  `awaiting_dispatch`, with no Pathao booking claim and no booking other than a
+  `cancelled` one. Uncertain booking attempts are excluded.
+
+The second count does not mean a parcel is ready or safe to book. Resetting a
+booking changes only AARAJ's record, so the order is counted again even if the
+old parcel still exists at Pathao. Check Pathao before booking it again. Orders
+planned for another courier are also counted until they are dispatched, and
+Pathao can still reject invalid recipient details.

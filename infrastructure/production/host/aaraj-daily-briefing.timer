@@ -1,0 +1,10 @@
+[Unit]
+Description=Send the AARAJ daily Telegram briefing at 6:45 PM Dhaka time
+
+[Timer]
+OnCalendar=*-*-* 18:45:00 Asia/Dhaka
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
