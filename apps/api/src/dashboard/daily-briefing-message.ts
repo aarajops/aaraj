@@ -8,6 +8,7 @@ const UNDELIVERED_CODES = [
   "UND_ERR_CONNECT_TIMEOUT",
 ];
 
+export type TelegramDestination = "dm" | "channel";
 export type TelegramConfiguration = { token: string; chatId: string };
 
 export function formatDailyBriefing(briefing: DailyBriefing): string {
@@ -16,20 +17,40 @@ export function formatDailyBriefing(briefing: DailyBriefing): string {
     briefing.reportDate,
     "",
     `Orders placed today: ${briefing.ordersPlacedToday}`,
-    `Awaiting Pathao booking in Admin: ${briefing.awaitingPathaoBooking}`,
+    `Today’s orders still awaiting Pathao booking: ${briefing.awaitingPathaoBooking}`,
     "",
     `As of ${briefing.asOf} (Asia/Dhaka)`,
   ].join("\n");
 }
 
+export function readScheduledDestination(
+  environment: NodeJS.ProcessEnv = process.env,
+): TelegramDestination {
+  const destination = environment.BRIEFING_DESTINATION?.trim() || "dm";
+  if (destination !== "dm" && destination !== "channel") {
+    throw new Error("BRIEFING_DESTINATION must be dm or channel.");
+  }
+  return destination;
+}
+
 export function readTelegramConfiguration(
+  destination: TelegramDestination,
   environment: NodeJS.ProcessEnv = process.env,
 ): TelegramConfiguration {
   const token = environment.TELEGRAM_BOT_TOKEN?.trim() ?? "";
-  const chatId = environment.TELEGRAM_CHAT_ID?.trim() ?? "";
   if (!/^\d+:[\w-]+$/.test(token)) {
     throw new Error("TELEGRAM_BOT_TOKEN is missing or malformed.");
   }
+  if (destination === "channel") {
+    const channelId = environment.TELEGRAM_CHANNEL_ID?.trim() ?? "";
+    if (!/^-100\d+$/.test(channelId)) {
+      throw new Error(
+        "TELEGRAM_CHANNEL_ID must be a numeric channel ID that starts with -100.",
+      );
+    }
+    return { token, chatId: channelId };
+  }
+  const chatId = environment.TELEGRAM_CHAT_ID?.trim() ?? "";
   if (!/^[1-9]\d*$/.test(chatId)) {
     throw new Error("TELEGRAM_CHAT_ID must be a numeric private chat ID.");
   }

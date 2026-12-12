@@ -1,5 +1,6 @@
 import {
   formatDailyBriefing,
+  readScheduledDestination,
   readTelegramConfiguration,
   sendTelegramMessage,
 } from "./daily-briefing-message.js";
@@ -39,7 +40,7 @@ describe("daily briefing message", () => {
         "12 Dec 2026",
         "",
         "Orders placed today: 14",
-        "Awaiting Pathao booking in Admin: 5",
+        "Today’s orders still awaiting Pathao booking: 5",
         "",
         "As of 6:45 PM (Asia/Dhaka)",
       ].join("\n"),
@@ -52,16 +53,52 @@ describe("daily briefing message", () => {
       TELEGRAM_CHAT_ID: chatId,
     });
     expect(
-      readTelegramConfiguration(environment(telegram.token, telegram.chatId)),
+      readTelegramConfiguration(
+        "dm",
+        environment(telegram.token, telegram.chatId),
+      ),
     ).toEqual(telegram);
     for (const chatId of ["", "-1001234567890", "@lkops_bot"]) {
       expect(() =>
-        readTelegramConfiguration(environment(telegram.token, chatId)),
+        readTelegramConfiguration("dm", environment(telegram.token, chatId)),
       ).toThrow("TELEGRAM_CHAT_ID");
     }
     expect(() =>
-      readTelegramConfiguration(environment("bad token", telegram.chatId)),
+      readTelegramConfiguration(
+        "dm",
+        environment("bad token", telegram.chatId),
+      ),
     ).toThrow(/^TELEGRAM_BOT_TOKEN is missing or malformed\.$/);
+  });
+
+  it("sends scheduled briefings to the DM unless the channel is chosen", () => {
+    const destination = (value?: string) =>
+      readScheduledDestination({ BRIEFING_DESTINATION: value });
+    expect(destination()).toBe("dm");
+    expect(destination("")).toBe("dm");
+    expect(destination("dm")).toBe("dm");
+    expect(destination("channel")).toBe("channel");
+    for (const value of ["chanel", "both", "dm,channel", "CHANNEL"]) {
+      expect(() => destination(value)).toThrow(
+        "BRIEFING_DESTINATION must be dm or channel.",
+      );
+    }
+  });
+
+  it("accepts only a numeric channel ID for the channel", () => {
+    const configuration = (channelId: string) =>
+      readTelegramConfiguration("channel", {
+        TELEGRAM_BOT_TOKEN: telegram.token,
+        TELEGRAM_CHAT_ID: telegram.chatId,
+        TELEGRAM_CHANNEL_ID: channelId,
+      });
+    expect(configuration("-1001234567890")).toEqual({
+      token: telegram.token,
+      chatId: "-1001234567890",
+    });
+    for (const channelId of ["", telegram.chatId, "-123456", "@lkfm_daily"]) {
+      expect(() => configuration(channelId)).toThrow("TELEGRAM_CHANNEL_ID");
+    }
   });
 
   it("sends one plain message to the configured chat", async () => {

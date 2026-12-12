@@ -44,9 +44,10 @@ reports two counts from one read-only snapshot:
 
 - **Orders placed today:** orders created from Dhaka midnight to the report
   time, including later cancellations.
-- **Awaiting Pathao booking in Admin:** `confirmed` orders of any age that are
-  `awaiting_dispatch`, with no Pathao booking claim and no booking other than a
-  `cancelled` one. Uncertain booking attempts are excluded.
+- **Today’s orders still awaiting Pathao booking:** orders from that same window
+  that are `confirmed` and `awaiting_dispatch`, with no Pathao booking claim and
+  no booking other than a `cancelled` one. Uncertain booking attempts are
+  excluded. Unbooked orders from earlier days are not counted.
 
 The second count does not mean a parcel is ready or safe to book. Resetting a
 booking changes only AARAJ's record, so the order is counted again even if the

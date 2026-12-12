@@ -327,9 +327,14 @@ until the repository's review rules are verified in GitHub.
 
 `aaraj-daily-briefing.timer` starts one command at 6:45 PM Asia/Dhaka. The
 command is packaged with the API but runs as its own process, so checkout does
-not depend on it or on Telegram. It prints the briefing by default and sends it
-only with `--send`. [Metric definitions](commerce-dashboard-metrics.md#daily-briefing)
+not depend on it or on Telegram. [Metric definitions](commerce-dashboard-metrics.md#daily-briefing)
 explain both counts.
+
+| Option | Sends to |
+| --- | --- |
+| None | Nowhere; prints a preview |
+| `--send` | The private chat, or the channel when `BRIEFING_DESTINATION=channel`. Never both. The timer uses this. |
+| `--test-channel` | The channel only. Manual use. |
 
 ### Database access
 
@@ -394,9 +399,10 @@ PostgreSQL administrator.
 
 6. Compare the counts with Admin at the same moment:
    - **Orders placed today:** today's point in the dashboard activity chart.
-   - **Awaiting Pathao booking in Admin:** on Orders, filter by **Confirmed**
-     and **Awaiting pickup (stock held)**, then count the rows whose courier
-     status is **Not booked** or **Cancelled**.
+   - **Today’s orders still awaiting Pathao booking:** on Orders, filter by
+     **Confirmed**, **Awaiting pickup (stock held)**, and today's **Placed
+     date**, then count the rows whose courier status is **Not booked** or
+     **Cancelled**.
 7. After both counts match, install the units and send one message manually:
 
    ```bash
@@ -417,13 +423,68 @@ PostgreSQL administrator.
 
 Turn it off with `sudo systemctl disable --now aaraj-daily-briefing.timer`.
 
+### Optional channel
+
+`BRIEFING_DESTINATION` in `/etc/sites/aaraj/briefing.env` chooses where the timer
+sends. `dm`, empty, or unset means the private chat; `channel` means the channel.
+Any other value, or `channel` without a valid `TELEGRAM_CHANNEL_ID`, stops the
+run with an error and sends nothing. A failed channel send never falls back to
+the private chat. Setting only `TELEGRAM_CHANNEL_ID` does not change the daily
+message.
+
+1. In Telegram, add the bot to the channel as an administrator with only the
+   **Post messages** permission.
+2. Post something in the channel, then copy that post's link. In
+   `https://t.me/c/1234567890/5`, the channel ID is `-100` followed by the first
+   number: `-1001234567890`.
+3. Confirm the ID. This sends no message and keeps the token out of the shell
+   history, the process list, and the output. Run it in Bash:
+
+   ```bash
+   read -rsp 'Bot token: ' token; echo
+   read -rp 'Channel ID: ' channel
+   for call in "getChat?chat_id=$channel" \
+     "getChatMember?chat_id=$channel&user_id=${token%%:*}"; do
+     printf 'url = "https://api.telegram.org/bot%s/%s"\n' "$token" "$call" |
+       curl -sS -K - | python3 -c '
+   import json, sys
+   reply = json.load(sys.stdin)
+   result = reply.get("result", {})
+   print(reply.get("description") or {key: result[key] for key in
+       ("id", "type", "title", "status", "can_post_messages") if key in result})'
+   done
+   unset token channel call
+   ```
+
+   Expect the channel's exact title, `'type': 'channel'`,
+   `'status': 'administrator'`, and `'can_post_messages': True`.
+4. Set `TELEGRAM_CHANNEL_ID` in `/etc/sites/aaraj/briefing.env`.
+5. Run the preview command from setup step 5 with `--test-channel` added at the
+   end. This posts one real message to the channel and none to the private chat.
+6. After that message arrives, move the daily message to the channel:
+
+   ```bash
+   sudoedit /etc/sites/aaraj/briefing.env   # BRIEFING_DESTINATION=channel
+   ```
+
+The next run uses the new value. The timer and service need no restart.
+
+**To switch back to the private chat**, edit the same file and set
+`BRIEFING_DESTINATION=dm`. `TELEGRAM_CHANNEL_ID` can stay.
+
+Deploy a release that supports `BRIEFING_DESTINATION` before setting it. Older
+releases ignore it and send to the private chat.
+
 ### Failures
 
 Each run makes one send attempt and nothing retries it. Read the result with
 `sudo journalctl -u aaraj-daily-briefing.service`:
 
+- **"BRIEFING_DESTINATION" or "TELEGRAM_..." error:** nothing was sent. Fix that
+  value in `briefing.env`, then start the service again.
 - **"was not sent":** fix the cause, then start the service again. HTTP 401
-  means a wrong token, 400 usually a wrong chat ID, and 403 a blocked bot.
+  means a wrong token, 400 usually a wrong chat or channel ID or missing channel
+  posting rights, and 403 a blocked bot or one that is not in the channel.
 - **"Check the chat before sending again":** Telegram may have delivered the
   message. Start the service again only if it is not in the chat.
 
