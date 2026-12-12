@@ -7335,6 +7335,73 @@ describe("COD Orders and checkout", () => {
     expect(await awaitingBooking()).toBe(before);
   });
 
+  it("counts a Pathao-cancelled pickup in the daily briefing only when Admin allows a new booking", async () => {
+    const dashboard = app.get(DashboardService);
+    const awaitingBooking = async () =>
+      (await dashboard.getDailyBriefing()).awaitingPathaoBooking;
+    const trackHandoff = async () => {
+      const before = await awaitingBooking();
+      const handoff = await createEarlyPathaoHandoff();
+      const expectBookable = async (bookable: boolean) => {
+        const order = await managedOrder(handoff.fixture.id);
+        const { body: pathao } = await request(app.getHttpServer())
+          .get(
+            `${API_V1_BASE_PATH}/delivery/pathao/manage/orders/${handoff.fixture.id}`,
+          )
+          .set("Cookie", staff.cookie)
+          .expect(200);
+        const adminAllowsBooking =
+          order.status === "confirmed" &&
+          order.fulfillmentStatus === "awaiting_dispatch" &&
+          (!pathao.booking || pathao.booking.status === "cancelled") &&
+          !pathao.claimStatus;
+        expect(adminAllowsBooking).toBe(bookable);
+        expect(await awaitingBooking()).toBe(before + Number(bookable));
+        if (!bookable) await handoff.manage("book").expect(409);
+      };
+      await expectBookable(false);
+      return { ...handoff, expectBookable };
+    };
+
+    const synced = await trackHandoff();
+    synced.provider.state.infoStatus = "pickup-cancelled";
+    await synced.manage("sync-status").expect(200);
+    await synced.expectBookable(true);
+    synced.provider.state.infoStatus = "pending";
+    await synced.manage("book").expect(201);
+    await synced.expectBookable(false);
+
+    const notified = await trackHandoff();
+    notified.provider.state.infoStatus = "pickup-cancelled";
+    await notified.sendCancellation();
+    await notified.expectBookable(false);
+    await app.get(PathaoService).processPendingWebhooks();
+    await notified.expectBookable(true);
+    notified.provider.state.infoStatus = "pending";
+    await notified.manage("book").expect(201);
+    await notified.expectBookable(false);
+
+    const picked = await trackHandoff();
+    picked.provider.state.infoStatus = "picked";
+    await picked.manage("sync-status").expect(200);
+    picked.provider.state.infoStatus = "pickup-cancelled";
+    await picked.manage("sync-status").expect(409);
+    await picked.expectBookable(false);
+
+    const failed = await trackHandoff();
+    await request(app.getHttpServer())
+      .post(
+        `${API_V1_BASE_PATH}/orders/manage/${failed.fixture.id}/fulfillment-outcome`,
+      )
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({ outcome: "delivery_failed", reason: "Customer unreachable" })
+      .expect(201);
+    failed.provider.state.infoStatus = "pickup-cancelled";
+    await failed.manage("sync-status").expect(409);
+    await failed.expectBookable(false);
+  });
+
   it("runs the daily briefing with a login that cannot write or read customer details", async () => {
     const fixture = await createGuestOrder();
     await confirmOrder(fixture.id);
