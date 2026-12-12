@@ -535,6 +535,44 @@ export class InventoryReservationService implements InventoryReservationPort {
     return toInventoryReservation(updatedReservation, lines);
   }
 
+  async restoreConsumedWithinTransaction(
+    transaction: AuditTransaction,
+    reservationId: string,
+  ): Promise<void> {
+    const [restored] = await transaction
+      .update(inventoryStockReservation)
+      .set({ status: "held", updatedAt: sql`clock_timestamp()` })
+      .where(
+        and(
+          eq(inventoryStockReservation.id, reservationId),
+          eq(inventoryStockReservation.status, "consumed"),
+        ),
+      )
+      .returning({ id: inventoryStockReservation.id });
+    if (!restored) {
+      throw new ConflictException(
+        "The Order stock was not taken by a courier handoff.",
+        { errorCode: "ORDER_RESERVATION_NOT_CONSUMED" },
+      );
+    }
+    const lines = await transaction
+      .select({
+        variantId: inventoryStockReservationLine.variantId,
+        quantity: inventoryStockReservationLine.quantity,
+      })
+      .from(inventoryStockReservationLine)
+      .where(eq(inventoryStockReservationLine.reservationId, reservationId));
+    await applyStockBalanceDeltas(transaction, lines, "restore");
+    await this.audit.append(transaction, {
+      actorType: "service",
+      actorId: "inventory",
+      eventType: "inventory.stock_restored",
+      subjectType: "inventory_reservation",
+      subjectId: reservationId,
+      metadata: { lines },
+    });
+  }
+
   private async replayInTransaction(
     transaction: AuditTransaction,
     command: ReservationCommandRow,
@@ -709,7 +747,7 @@ function toInventoryReservation(
   };
 }
 
-type StockBalanceOperation = "reserve" | "release" | "consume";
+type StockBalanceOperation = "reserve" | "release" | "consume" | "restore";
 
 async function ensureStockBalances(
   transaction: AuditTransaction,
@@ -765,6 +803,7 @@ async function applyStockBalanceDeltas(
       if (operation === "reserve") {
         return sql`${inventoryStockBalance.quantityOnHand}::bigint - ${inventoryStockBalance.quantityReserved}::bigint >= ${line.quantity}`;
       }
+      if (operation === "restore") return sql`TRUE`;
       if (operation === "release") {
         return sql`${inventoryStockBalance.quantityReserved} >= ${line.quantity}`;
       }
@@ -780,9 +819,13 @@ async function applyStockBalanceDeltas(
         ? {
             quantityOnHand: sql`${inventoryStockBalance.quantityOnHand} - ${quantityDelta}`,
           }
-        : {}),
+        : operation === "restore"
+          ? {
+              quantityOnHand: sql`${inventoryStockBalance.quantityOnHand} + ${quantityDelta}`,
+            }
+          : {}),
       quantityReserved:
-        operation === "reserve"
+        operation === "reserve" || operation === "restore"
           ? sql`${inventoryStockBalance.quantityReserved} + ${quantityDelta}`
           : sql`${inventoryStockBalance.quantityReserved} - ${quantityDelta}`,
       updatedAt: sql`clock_timestamp()`,

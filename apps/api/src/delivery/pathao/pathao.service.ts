@@ -536,7 +536,9 @@ export class PathaoService {
         );
         if (result.blockedReason) {
           throw new ConflictException(
-            "Pathao reports cancellation after pickup. The Order remains locked for review.",
+            result.blockedReason === "after_pickup"
+              ? "Pathao reports cancellation after pickup. The Order remains locked for review."
+              : "Pathao cancelled this pickup, but the Order already has a delivery outcome. Review the Order.",
             {
               errorCode:
                 result.blockedReason === "after_pickup"
@@ -545,6 +547,25 @@ export class PathaoService {
             },
           );
         }
+        await transaction
+          .update(pathaoWebhookInbox)
+          .set({
+            processingState: "pending",
+            attemptCount: 0,
+            nextAttemptAt: sql`clock_timestamp()`,
+            lastErrorCode: null,
+            processedAt: null,
+          })
+          .where(
+            and(
+              eq(pathaoWebhookInbox.bookingId, current.id),
+              eq(pathaoWebhookInbox.processingState, "reconciliation_required"),
+              eq(
+                pathaoWebhookInbox.lastErrorCode,
+                "PATHAO_CANCELLATION_AFTER_DISPATCH_BLOCKED",
+              ),
+            ),
+          );
         return toBooking(result.booking);
       }
 
@@ -2088,6 +2109,12 @@ export class PathaoService {
   ): Promise<PathaoCancellationResult> {
     if (!isBeforePickup(booking)) {
       return { booking: null, blockedReason: "after_pickup" };
+    }
+    if (source !== "staff_reset") {
+      await this.orders.undoPathaoHandoffWithinTransaction(
+        transaction,
+        booking.orderId,
+      );
     }
     const released =
       await this.orders.releasePathaoBookingClaimWithinTransaction(

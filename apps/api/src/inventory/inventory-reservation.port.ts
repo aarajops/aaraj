@@ -65,5 +65,9 @@ export interface InventoryReservationPort {
     transaction: AuditTransaction,
     command: InventoryReservationTransitionCommand,
   ): Promise<InventoryReservation>;
+  restoreConsumedWithinTransaction(
+    transaction: AuditTransaction,
+    reservationId: string,
+  ): Promise<void>;
   getReservation(reservationId: string): Promise<InventoryReservation | null>;
 }

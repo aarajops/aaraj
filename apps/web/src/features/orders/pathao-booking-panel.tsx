@@ -62,6 +62,9 @@ export function PathaoBookingPanel({
     details?.booking?.status === "cancelled"
       ? null
       : (details?.booking ?? null);
+  const pickupReported =
+    booking !== null &&
+    !["booked", "pickup_failed", "on_hold"].includes(booking.trackingProgress);
   const history = details?.history ?? [];
   const showPanel = Boolean(
     eligible ||
@@ -342,11 +345,14 @@ export function PathaoBookingPanel({
             onRecordPickup && (
               <div className="mt-4">
                 <p className="mb-3 text-sm text-muted-foreground">
-                  Record pickup after Pathao collects the parcel.
+                  {pickupReported
+                    ? "Pathao has collected the parcel."
+                    : "Pathao hasn’t reported pickup yet. Record it only if the rider already has the parcel."}
                 </p>
                 <Button
                   disabled={pending || handoffPending}
                   onClick={() => void onRecordPickup(booking.consignmentId!)}
+                  variant={pickupReported ? "default" : "outline"}
                 >
                   {handoffPending
                     ? "Recording pickup…"

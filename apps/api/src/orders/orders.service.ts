@@ -2721,6 +2721,59 @@ export class OrdersService implements OrdersPathaoPort {
     return Boolean(released);
   }
 
+  async undoPathaoHandoffWithinTransaction(
+    transaction: AuditTransaction,
+    orderId: string,
+  ): Promise<void> {
+    const [order] = await transaction
+      .select()
+      .from(customerOrder)
+      .where(eq(customerOrder.id, orderId))
+      .for("update")
+      .limit(1);
+    if (
+      !order ||
+      order.status !== "confirmed" ||
+      order.fulfillmentStatus !== "dispatched" ||
+      order.deliveryProvider !== "pathao" ||
+      order.collectionStatus !== "uncollected"
+    ) {
+      return;
+    }
+    await this.inventory.restoreConsumedWithinTransaction(
+      transaction,
+      order.reservationId,
+    );
+    await transaction
+      .update(customerOrder)
+      .set({
+        fulfillmentStatus: "awaiting_dispatch",
+        deliveryProvider: null,
+        deliveryOperator: null,
+        handoffReference: null,
+        dispatchCommandId: null,
+        dispatchRequestFingerprint: null,
+        dispatchedBy: null,
+        dispatchedAt: null,
+        updatedAt: sql`clock_timestamp()`,
+      })
+      .where(eq(customerOrder.id, order.id));
+    await this.audit.append(transaction, {
+      actorType: "service",
+      eventType: "commerce.cod_order_handoff_undone",
+      subjectType: "order",
+      subjectId: order.id,
+      reason: "Pathao cancelled the pickup before collecting the parcel.",
+      metadata: {
+        commandId: order.dispatchCommandId,
+        handoffReference: order.handoffReference,
+        dispatchedBy: order.dispatchedBy,
+        dispatchedAt: order.dispatchedAt?.toISOString() ?? null,
+        reservationId: order.reservationId,
+      },
+    });
+  }
+
   async assertPathaoBookingClaim(
     orderId: string,
     commandId: string,
