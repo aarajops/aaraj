@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 export async function chooseSelectOption(
   page: Page,
@@ -11,4 +11,5 @@ export async function chooseSelectOption(
       ? page.getByRole("option", { name: option, exact: true })
       : page.getByRole("option", { name: option });
   await optionLocator.click();
+  await expect(optionLocator).toBeHidden();
 }

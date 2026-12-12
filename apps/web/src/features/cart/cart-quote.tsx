@@ -17,13 +17,7 @@ import {
   FieldError,
   FieldLabel,
 } from "@/components/ui/field";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SearchableSelect } from "@/components/searchable-select";
 import { DeliveryLocationLoadingSkeleton } from "./cart-page-skeleton";
 import { formatBdtPrice } from "@/lib/currency";
 import { formatDateTime } from "@/lib/date-time";
@@ -285,18 +279,19 @@ export function CartQuote({
               control={control}
               name="districtId"
               render={({ field }) => (
-                <Select
-                  items={[
-                    { label: "Choose district", value: null },
-                    ...districts.map((location) => ({
-                      label: location.name,
-                      value: location.id,
-                    })),
-                  ]}
-                  value={field.value || null}
+                <SearchableSelect
+                  aria-describedby={
+                    locationErrors.districtId
+                      ? "quote-district-error"
+                      : undefined
+                  }
+                  aria-invalid={Boolean(locationErrors.districtId)}
+                  aria-labelledby="quote-district-label"
+                  aria-required="true"
+                  id="quote-district"
+                  onBlur={field.onBlur}
                   onValueChange={(value) => {
-                    const nextDistrictId =
-                      typeof value === "string" ? value : "";
+                    const nextDistrictId = value ?? "";
                     const nextDivisionId =
                       districts.find(({ id }) => id === nextDistrictId)
                         ?.parentId ?? "";
@@ -305,31 +300,15 @@ export function CartQuote({
                     setValue("upazilaId", "");
                     clearQuoteForNewLocation();
                   }}
-                >
-                  <SelectTrigger
-                    id="quote-district"
-                    aria-labelledby="quote-district-label"
-                    aria-invalid={Boolean(locationErrors.districtId)}
-                    aria-describedby={
-                      locationErrors.districtId
-                        ? "quote-district-error"
-                        : undefined
-                    }
-                    aria-required="true"
-                    ref={field.ref}
-                    onBlur={field.onBlur}
-                  >
-                    <SelectValue placeholder="Choose district" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={null}>Choose district</SelectItem>
-                    {districts.map((location) => (
-                      <SelectItem key={location.id} value={location.id}>
-                        {location.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  options={districts.map((location) => ({
+                    label: location.name,
+                    value: location.id,
+                  }))}
+                  placeholder="Choose district"
+                  ref={field.ref}
+                  searchPlaceholder="Search districts..."
+                  value={field.value || null}
+                />
               )}
             />
             {locationErrors.districtId?.message && (
@@ -347,52 +326,37 @@ export function CartQuote({
                 control={control}
                 name="upazilaId"
                 render={({ field }) => (
-                  <Select
-                    items={[
-                      { label: "Choose upazila", value: null },
-                      ...upazilas.map((location) => ({
-                        label: location.name,
-                        value: location.id,
-                      })),
-                    ]}
-                    value={field.value || null}
+                  <SearchableSelect
+                    aria-describedby={
+                      [
+                        upazilaRequired ? "quote-upazila-description" : null,
+                        locationErrors.upazilaId ? "quote-upazila-error" : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || undefined
+                    }
+                    aria-invalid={
+                      Boolean(locationErrors.upazilaId) ||
+                      (upazilaRequired && !upazilaId)
+                    }
+                    aria-labelledby="quote-upazila-label"
+                    aria-required={upazilaRequired}
+                    id="quote-upazila"
+                    noneLabel={upazilaRequired ? undefined : "No upazila"}
+                    onBlur={field.onBlur}
                     onValueChange={(value) => {
-                      field.onChange(typeof value === "string" ? value : "");
+                      field.onChange(value ?? "");
                       clearQuoteForNewLocation();
                     }}
-                  >
-                    <SelectTrigger
-                      id="quote-upazila"
-                      aria-labelledby="quote-upazila-label"
-                      aria-invalid={
-                        Boolean(locationErrors.upazilaId) ||
-                        (upazilaRequired && !upazilaId)
-                      }
-                      aria-describedby={
-                        [
-                          upazilaRequired ? "quote-upazila-description" : null,
-                          locationErrors.upazilaId
-                            ? "quote-upazila-error"
-                            : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" ") || undefined
-                      }
-                      aria-required={upazilaRequired}
-                      ref={field.ref}
-                      onBlur={field.onBlur}
-                    >
-                      <SelectValue placeholder="Choose upazila" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={null}>Choose upazila</SelectItem>
-                      {upazilas.map((location) => (
-                        <SelectItem key={location.id} value={location.id}>
-                          {location.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    options={upazilas.map((location) => ({
+                      label: location.name,
+                      value: location.id,
+                    }))}
+                    placeholder="Choose upazila"
+                    ref={field.ref}
+                    searchPlaceholder="Search upazilas..."
+                    value={field.value || null}
+                  />
                 )}
               />
               {upazilaRequired && (

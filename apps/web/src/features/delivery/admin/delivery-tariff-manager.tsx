@@ -36,6 +36,7 @@ import {
   fetchManagedDeliveryTariff,
   updateManagedDeliveryTariff,
 } from "@/features/delivery/delivery-client";
+import { SearchableSelect } from "@/components/searchable-select";
 import {
   Select,
   SelectContent,
@@ -84,7 +85,6 @@ const zoneOptions: { value: DeliveryZone; label: string }[] = [
   { value: "suburban", label: "Suburban" },
   { value: "outside_dhaka", label: "Outside Dhaka" },
 ];
-const ALL_UPAZILAS_OPTION = "all-upazilas";
 
 export function DeliveryTariffManager() {
   const [settings, setSettings] = useState<DeliveryTariffManagement | null>(
@@ -338,89 +338,55 @@ export function DeliveryTariffManager() {
             </p>
             <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <PickerField id="delivery-area-division" label="Division">
-                <Select
-                  items={divisionOptions.map(({ id, name }) => ({
-                    value: id,
-                    label: name,
-                  }))}
-                  value={divisionId || null}
+                <SearchableSelect
+                  id="delivery-area-division"
                   onValueChange={(value) => {
                     setDivisionId(value ?? "");
                     setDistrictId("");
                     setUpazilaId("");
                   }}
-                >
-                  <SelectTrigger id="delivery-area-division">
-                    <SelectValue placeholder="Choose division" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {divisionOptions.map((division) => (
-                      <SelectItem key={division.id} value={division.id}>
-                        {division.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </PickerField>
-              <PickerField id="delivery-area-district" label="District">
-                <Select
-                  items={districtOptions.map(({ id, name }) => ({
+                  options={divisionOptions.map(({ id, name }) => ({
                     value: id,
                     label: name,
                   }))}
-                  value={districtId || null}
+                  placeholder="Choose division"
+                  searchPlaceholder="Search divisions..."
+                  value={divisionId || null}
+                />
+              </PickerField>
+              <PickerField id="delivery-area-district" label="District">
+                <SearchableSelect
                   disabled={!divisionId}
+                  id="delivery-area-district"
                   onValueChange={(value) => {
                     setDistrictId(value ?? "");
                     setUpazilaId("");
                   }}
-                >
-                  <SelectTrigger id="delivery-area-district">
-                    <SelectValue placeholder="Choose district" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {districtOptions.map((district) => (
-                      <SelectItem key={district.id} value={district.id}>
-                        {district.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  options={districtOptions.map(({ id, name }) => ({
+                    value: id,
+                    label: name,
+                  }))}
+                  placeholder="Choose district"
+                  searchPlaceholder="Search districts..."
+                  value={districtId || null}
+                />
               </PickerField>
               <PickerField
                 id="delivery-area-upazila"
                 label="Upazila (optional)"
               >
-                <Select
-                  items={[
-                    { value: ALL_UPAZILAS_OPTION, label: "All upazilas" },
-                    ...upazilaOptions.map(({ id, name }) => ({
-                      value: id,
-                      label: name,
-                    })),
-                  ]}
-                  value={upazilaId || null}
+                <SearchableSelect
                   disabled={!districtId}
-                  onValueChange={(value) =>
-                    setUpazilaId(
-                      value === ALL_UPAZILAS_OPTION ? "" : (value ?? ""),
-                    )
-                  }
-                >
-                  <SelectTrigger id="delivery-area-upazila">
-                    <SelectValue placeholder="All upazilas" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ALL_UPAZILAS_OPTION}>
-                      All upazilas
-                    </SelectItem>
-                    {upazilaOptions.map((upazila) => (
-                      <SelectItem key={upazila.id} value={upazila.id}>
-                        {upazila.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  id="delivery-area-upazila"
+                  noneLabel="All upazilas"
+                  onValueChange={(value) => setUpazilaId(value ?? "")}
+                  options={upazilaOptions.map(({ id, name }) => ({
+                    value: id,
+                    label: name,
+                  }))}
+                  searchPlaceholder="Search upazilas..."
+                  value={upazilaId || null}
+                />
               </PickerField>
               <PickerField id="delivery-area-zone" label="Zone">
                 <Select

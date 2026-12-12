@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SortableList } from "@/components/dnd/sortable-list";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { SearchableSelect } from "@/components/searchable-select";
 import {
   Select,
   SelectContent,
@@ -866,9 +867,8 @@ export function StorefrontSettingsManager({
                                 >
                                   Catalog category
                                 </FieldLabel>
-                                <Select
-                                  items={categorySelectItems}
-                                  value={item.categoryId}
+                                <SearchableSelect
+                                  id={`header-category-${index}`}
                                   onValueChange={(categoryId) => {
                                     if (!categoryId) return;
                                     updateHeaderNavigationItem(index, {
@@ -876,27 +876,11 @@ export function StorefrontSettingsManager({
                                       categoryId,
                                     });
                                   }}
-                                >
-                                  <SelectTrigger
-                                    id={`header-category-${index}`}
-                                  >
-                                    <SelectValue placeholder="Choose a category" />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    {!selectedCategory && (
-                                      <SelectItem value={item.categoryId}>
-                                        Unavailable category
-                                      </SelectItem>
-                                    )}
-                                    {categoryOptionsForItem.map(
-                                      ({ id, path }) => (
-                                        <SelectItem key={id} value={id}>
-                                          {path}
-                                        </SelectItem>
-                                      ),
-                                    )}
-                                  </SelectContent>
-                                </Select>
+                                  options={categorySelectItems}
+                                  placeholder="Choose a category"
+                                  searchPlaceholder="Search categories..."
+                                  value={item.categoryId}
+                                />
                                 {!selectedCategory && (
                                   <FieldDescription>
                                     This category is inactive or unavailable.
@@ -931,30 +915,24 @@ export function StorefrontSettingsManager({
                         <FieldLabel htmlFor="storefront-add-header-category">
                           Add an active category
                         </FieldLabel>
-                        <Select
-                          value={null}
+                        <SearchableSelect
+                          disabled={availableCategories.length === 0}
+                          id="storefront-add-header-category"
                           onValueChange={(categoryId) => {
                             if (categoryId) addHeaderCategory(categoryId);
                           }}
-                          disabled={availableCategories.length === 0}
-                        >
-                          <SelectTrigger id="storefront-add-header-category">
-                            <SelectValue
-                              placeholder={
-                                availableCategories.length > 0
-                                  ? "Choose a category…"
-                                  : "No additional active categories"
-                              }
-                            />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {availableCategories.map(({ id, path }) => (
-                              <SelectItem key={id} value={id}>
-                                {path}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          options={availableCategories.map(({ id, path }) => ({
+                            value: id,
+                            label: path,
+                          }))}
+                          placeholder={
+                            availableCategories.length > 0
+                              ? "Choose a category…"
+                              : "No additional active categories"
+                          }
+                          searchPlaceholder="Search categories..."
+                          value={null}
+                        />
                       </Field>
                     </div>
                   </section>

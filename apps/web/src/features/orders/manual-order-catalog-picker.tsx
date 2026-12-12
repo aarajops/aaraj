@@ -11,6 +11,7 @@ import {
 } from "@aaraj/contracts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SearchableSelect } from "@/components/searchable-select";
 import { formatBdtPrice } from "@/lib/currency";
 import {
   fetchManagedProductDetail,
@@ -104,6 +105,7 @@ function ManualOrderCatalogPickerContent({
   const request = useRef<AbortController | null>(null);
   const searchId = useId();
   const variantIdInput = useId();
+  const comboItemId = useId();
 
   useEffect(() => {
     const search = query.trim();
@@ -489,16 +491,13 @@ function ManualOrderCatalogPickerContent({
 
           {activeProduct && !activeProduct.combo && (
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_8rem_auto] sm:items-end">
-              <label
-                className="grid gap-2 text-sm font-medium"
-                htmlFor={variantIdInput}
-              >
-                Color and size
-                <select
-                  className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+              <div className="grid gap-2 text-sm font-medium">
+                <label htmlFor={variantIdInput}>Color and size</label>
+                <SearchableSelect
+                  className="h-9"
                   id={variantIdInput}
-                  onChange={(event) => {
-                    const nextVariantId = event.target.value;
+                  onValueChange={(value) => {
+                    const nextVariantId = value ?? "";
                     setVariantId(nextVariantId);
                     const availableQuantity =
                       getAvailableQuantity(nextVariantId);
@@ -508,19 +507,17 @@ function ManualOrderCatalogPickerContent({
                       );
                     }
                   }}
-                  value={variantId}
-                >
-                  <option value="">Choose a variant</option>
-                  {activeProduct.variants
+                  options={activeProduct.variants
                     .filter((variant) => variant.isActive && variant.price)
-                    .map((variant) => (
-                      <option key={variant.id} value={variant.id}>
-                        {variant.color} · {variant.sizeLabel} ·{" "}
-                        {formatBdtPrice(variant.price!)}
-                      </option>
-                    ))}
-                </select>
-              </label>
+                    .map((variant) => ({
+                      value: variant.id,
+                      label: `${variant.color} · ${variant.sizeLabel} · ${formatBdtPrice(variant.price!)}`,
+                    }))}
+                  placeholder="Choose a variant"
+                  searchPlaceholder="Search colors and sizes..."
+                  value={variantId || null}
+                />
+              </div>
               <label className="grid gap-2 text-sm font-medium">
                 Quantity
                 <Input
@@ -583,30 +580,27 @@ function ManualOrderCatalogPickerContent({
                     ? `${choice.componentId}:${choice.variantId}`
                     : "";
                   return (
-                    <label
-                      className="grid gap-2 text-sm font-medium"
-                      key={slot}
-                    >
-                      Item {slot + 1}
-                      <select
-                        className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-                        onChange={(event) =>
-                          selectComboChoice(slot, event.target.value)
+                    <div className="grid gap-2 text-sm font-medium" key={slot}>
+                      <label htmlFor={`${comboItemId}-${slot}`}>
+                        Item {slot + 1}
+                      </label>
+                      <SearchableSelect
+                        className="h-9"
+                        id={`${comboItemId}-${slot}`}
+                        onValueChange={(value) =>
+                          selectComboChoice(slot, value ?? "")
                         }
-                        value={currentValue}
-                      >
-                        <option value="">Choose an item</option>
-                        {options.map((option) => (
-                          <option
-                            key={`${option.componentId}:${option.variantId}`}
-                            value={`${option.componentId}:${option.variantId}`}
-                          >
-                            {option.componentName} · {option.color} ·{" "}
-                            {option.sizeLabel}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        options={options.map((option) => ({
+                          value: `${option.componentId}:${option.variantId}`,
+                          label: `${option.componentName} · ${option.color} · ${option.sizeLabel}`,
+                          group: option.componentName,
+                          content: `${option.color} · ${option.sizeLabel}`,
+                        }))}
+                        placeholder="Choose an item"
+                        searchPlaceholder="Search items..."
+                        value={currentValue || null}
+                      />
+                    </div>
                   );
                 })}
               </div>

@@ -8,13 +8,7 @@ import type {
 import { Button } from "@/components/ui/button";
 import { SortableList } from "@/components/dnd/sortable-list";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SearchableSelect } from "@/components/searchable-select";
 import { Switch } from "@/components/ui/switch";
 
 type SelectedCategory = {
@@ -97,44 +91,36 @@ export function HomepageCategorySettings({
       </Field>
       <Field>
         <FieldLabel htmlFor="homepage-category-select">Add category</FieldLabel>
-        <Select
-          value={null}
+        <SearchableSelect
           disabled={disabled || availableCategories.length === 0}
+          id="homepage-category-select"
           onValueChange={(categoryId) => {
             if (categoryId) onCategoryAdd(categoryId);
           }}
-        >
-          <SelectTrigger id="homepage-category-select">
-            <SelectValue
-              placeholder={
-                availableCategories.length > 0
-                  ? "Choose a category…"
-                  : activeCategories.length > 0
-                    ? "All active categories are selected"
-                    : "No active categories available"
-              }
-            />
-          </SelectTrigger>
-          <SelectContent>
-            {availableCategories.map(({ id, path }) => {
-              const count = publishedCategories
-                ? (publishedCounts.get(id) ?? 0)
-                : null;
-              const label =
+          options={availableCategories.map(({ id, path }) => {
+            const count = publishedCategories
+              ? (publishedCounts.get(id) ?? 0)
+              : null;
+            return {
+              value: id,
+              label:
                 count === null
                   ? path
                   : count === 0
                     ? `${path} · no published products yet`
-                    : `${path} · ${count} ${count === 1 ? "product" : "products"}`;
-
-              return (
-                <SelectItem key={id} value={id}>
-                  {label}
-                </SelectItem>
-              );
-            })}
-          </SelectContent>
-        </Select>
+                    : `${path} · ${count} ${count === 1 ? "product" : "products"}`,
+            };
+          })}
+          placeholder={
+            availableCategories.length > 0
+              ? "Choose a category…"
+              : activeCategories.length > 0
+                ? "All active categories are selected"
+                : "No active categories available"
+          }
+          searchPlaceholder="Search categories..."
+          value={null}
+        />
         <FieldDescription>
           Active categories with no published products stay selected but are
           hidden from shoppers until products are published. Artwork is

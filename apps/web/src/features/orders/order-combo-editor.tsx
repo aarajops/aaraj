@@ -3,12 +3,11 @@
 import { useEffect, useId, useState } from "react";
 import type { CatalogCombo, OrderManagementDetail } from "@aaraj/contracts";
 import { Button } from "@/components/ui/button";
+import { SearchableSelect } from "@/components/searchable-select";
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -248,52 +247,42 @@ export function OrderComboEditor({
                 <label className="text-sm font-medium" htmlFor={triggerId}>
                   Item {slot + 1}
                 </label>
-                <Select
+                <SearchableSelect
                   disabled={busy}
-                  items={slotOptions.map((option) => ({
-                    value: option.key,
-                    label: optionLabel(option, !oneSize),
-                  }))}
-                  onValueChange={(value) => {
+                  emptyMessage={
+                    slotOptions.length === 0
+                      ? "Nothing in stock in this size."
+                      : "No matching items."
+                  }
+                  id={triggerId}
+                  onValueChange={(key) => {
                     setSaveError(null);
                     setChoices((current) =>
-                      current.map((key, index) =>
-                        index === slot ? (value ?? null) : key,
+                      current.map((existing, index) =>
+                        index === slot ? key : existing,
                       ),
                     );
                   }}
+                  options={slotOptions.map((option) => ({
+                    value: option.key,
+                    label: optionLabel(option, !oneSize),
+                    group: option.productName,
+                    content: (
+                      <>
+                        <span>
+                          {option.color}
+                          {!oneSize && ` · ${option.sizeLabel}`}
+                        </span>
+                        <span className="ml-2 text-xs text-muted-foreground">
+                          {option.availableQuantity} left
+                        </span>
+                      </>
+                    ),
+                  }))}
+                  placeholder="Choose an item"
+                  searchPlaceholder="Search items..."
                   value={choice}
-                >
-                  <SelectTrigger className="h-9 min-w-0" id={triggerId}>
-                    <SelectValue placeholder="Choose an item" />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-72">
-                    {slotOptions.length === 0 ? (
-                      <p className="px-2 py-1.5 text-sm text-muted-foreground">
-                        Nothing in stock in this size.
-                      </p>
-                    ) : (
-                      groupByProduct(slotOptions).map(
-                        ([productName, productOptions]) => (
-                          <SelectGroup key={productName}>
-                            <SelectLabel>{productName}</SelectLabel>
-                            {productOptions.map((option) => (
-                              <SelectItem key={option.key} value={option.key}>
-                                <span>
-                                  {option.color}
-                                  {!oneSize && ` · ${option.sizeLabel}`}
-                                </span>
-                                <span className="ml-2 text-xs text-muted-foreground">
-                                  {option.availableQuantity} left
-                                </span>
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        ),
-                      )
-                    )}
-                  </SelectContent>
-                </Select>
+                />
               </div>
             );
           })}
@@ -370,18 +359,6 @@ function optionLabel(option: ComboOption, withSize: boolean): string {
   return [option.productName, option.color, withSize ? option.sizeLabel : null]
     .filter(Boolean)
     .join(" · ");
-}
-
-function groupByProduct(
-  options: readonly ComboOption[],
-): Array<[string, ComboOption[]]> {
-  const groups = new Map<string, ComboOption[]>();
-  for (const option of options) {
-    const group = groups.get(option.productName);
-    if (group) group.push(option);
-    else groups.set(option.productName, [option]);
-  }
-  return [...groups.entries()];
 }
 
 function uniqueSizes(options: readonly ComboOption[]): string[] {
