@@ -5,6 +5,7 @@ import { formatBdtPrice } from "@/lib/currency";
 import { formatDateTime } from "@/lib/date-time";
 import { OrderInvoicePrintButton } from "./order-invoice-print-button";
 import {
+  formatOrderPaymentMethod,
   getOrderComboBillableRows,
   getOrderDeliveryAmount,
   getOrderDiscountForAcceptedMerchandise,
@@ -55,7 +56,7 @@ export function OrderInvoice({
     invoiceSubtotal,
   );
   const invoiceDelivery = getOrderDeliveryAmount(order);
-  const invoiceTotal = postDispatch ? order.codAmountDueBdt : order.totalBdt;
+  const invoiceTotal = postDispatch ? order.amountPayableBdt : order.totalBdt;
 
   return (
     <>
@@ -222,11 +223,33 @@ export function OrderInvoice({
             </dd>
           </div>
           <div className="flex justify-between gap-4 border-t border-border pt-3 text-base font-semibold print:border-black">
-            <dt>{postDispatch ? "COD amount due" : "Order total"}</dt>
+            <dt>
+              {postDispatch && order.advancePaidBdt === 0
+                ? "COD amount due"
+                : "Order total"}
+            </dt>
             <dd className="tabular-nums">
               {formatBdtPrice({ amountBdt: invoiceTotal })}
             </dd>
           </div>
+          {order.advancePaidBdt > 0 && (
+            <>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted-foreground print:text-gray-700">
+                  Advance paid
+                </dt>
+                <dd className="tabular-nums">
+                  −{formatBdtPrice({ amountBdt: order.advancePaidBdt })}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4 text-base font-semibold">
+                <dt>COD amount due</dt>
+                <dd className="tabular-nums">
+                  {formatBdtPrice({ amountBdt: order.codAmountDueBdt })}
+                </dd>
+              </div>
+            </>
+          )}
           {postDispatch && order.collectedAmountBdt !== null && (
             <div className="flex justify-between gap-4">
               <dt className="text-muted-foreground print:text-gray-700">
@@ -243,7 +266,7 @@ export function OrderInvoice({
         </dl>
 
         <p className="mt-8 border-t border-border pt-4 text-sm text-muted-foreground print:border-black print:text-gray-700">
-          Payment method: Cash on delivery
+          Payment method: {formatOrderPaymentMethod(order)}
         </p>
       </article>
     </>

@@ -6,6 +6,11 @@ import {
 import { CatalogComboSelectionsSchema } from "../catalog/combos.js";
 import { AuthoritativeQuoteSchema } from "../quote/index.js";
 import { CheckoutAddressInputSchema } from "./checkout-address.js";
+import { OrderCustomerHistorySchema } from "./order-edits.js";
+import {
+  OrderAdvanceInputSchema,
+  OrderExchangeInputSchema,
+} from "./order-payment.js";
 
 const ManualOrderVariantSchema = z.strictObject({
   variantId: z.uuid(),
@@ -72,6 +77,7 @@ export const ManualOrderInputSchema = z
       .min(0)
       .max(Number.MAX_SAFE_INTEGER)
       .default(0),
+    freeDelivery: z.boolean().default(false),
   })
   .check(checkOrderItems);
 export type ManualOrderInput = z.infer<typeof ManualOrderInputSchema>;
@@ -90,8 +96,9 @@ export const ManualOrderPreviewSchema = z.strictObject({
   comboGroups: AuthoritativeQuoteSchema.shape.comboGroups,
   merchandiseGrossBdt: z.number().int().nonnegative(),
   manualDiscountBdt: z.number().int().nonnegative(),
-  deliveryAmountBdt: z.number().int().positive(),
+  deliveryAmountBdt: z.number().int().nonnegative(),
   totalBdt: z.number().int().positive(),
+  customerHistory: OrderCustomerHistorySchema.nullable().default(null),
   fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
 });
 export type ManualOrderPreview = z.infer<typeof ManualOrderPreviewSchema>;
@@ -100,6 +107,8 @@ export const ManualOrderCreateInputSchema = ManualOrderInputSchema.extend({
   acceptedTotalBdt: z.number().int().positive(),
   previewFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   customerAgreed: z.literal(true),
+  advance: OrderAdvanceInputSchema.nullable().default(null),
+  exchange: OrderExchangeInputSchema.nullable().default(null),
 });
 export type ManualOrderCreateInput = z.infer<
   typeof ManualOrderCreateInputSchema

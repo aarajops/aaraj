@@ -22,8 +22,8 @@ export default async function RefundPolicyPage() {
       intro={
         <p>
           This policy explains how to return or exchange an item you bought from{" "}
-          {store}, and how refunds work. All orders are paid by cash on
-          delivery.
+          {store}, and how refunds work. Orders are paid by cash on delivery,
+          less any advance you have already paid us.
         </p>
       }
       title="Refund Policy"
@@ -68,10 +68,11 @@ export default async function RefundPolicyPage() {
       <LegalSection title="Cancelling an order">
         <p>
           To cancel an order, contact us before it is handed to the courier.
-          Because you pay on delivery, nothing is charged for a cancelled order.
-          We may also cancel an order, for example if an item is unavailable or
-          we can&apos;t confirm the order with you. You can check the status of
-          an order on our <Link href="/track-order">Track My Order</Link> page.
+          Nothing is charged for a cancelled order, so any advance you paid is
+          returned. We may also cancel an order, for example if an item is
+          unavailable or we can&apos;t confirm the order with you. You can check
+          the status of an order on our{" "}
+          <Link href="/track-order">Track My Order</Link> page.
         </p>
       </LegalSection>
 

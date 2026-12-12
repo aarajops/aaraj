@@ -32,8 +32,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatBdtPrice } from "@/lib/currency";
 import { formatDateTime } from "@/lib/date-time";
 import { cn } from "cn";
+import { OrderAddressEditor } from "./order-address-editor";
+import { CustomerHistoryNote } from "./customer-history-note";
+import { OrderFreeDeliveryButton } from "./order-free-delivery-button";
+import { OrderPaymentsPanel } from "./order-payments-panel";
 import type { OrderItems } from "./order-item-card";
 import { OrderItemsEditor } from "./order-items-editor";
+import { OrderRestockPanel } from "./order-restock-panel";
 import { OrderStatusMenu } from "./order-status-menu";
 import {
   fetchManagedOrder,
@@ -51,6 +56,7 @@ import {
   getOrderAcceptedMerchandiseAmount,
   getAcceptedComboSelection,
   hasRecordedAcceptedQuantity,
+  isOrderPaidInFull,
   getOrderComboBillableAmount,
   getOrderDeliveryAmount,
   getOrderDiscountForAcceptedMerchandise,
@@ -101,6 +107,7 @@ function OrderDetailsSheetContent({
   const [cancelFormOpen, setCancelFormOpen] = useState(false);
   const [itemsDraft, setItemsDraft] = useState<OrderItems | null>(null);
   const [itemsComplete, setItemsComplete] = useState(true);
+  const [addressEditorOpen, setAddressEditorOpen] = useState(false);
   const [discountEditorOpen, setDiscountEditorOpen] = useState(false);
   const [discountAmountBdt, setDiscountAmountBdt] = useState("");
   const [discountReason, setDiscountReason] = useState("");
@@ -124,6 +131,15 @@ function OrderDetailsSheetContent({
     order.collectedAmountBdt === null &&
     availableStatusActions.length === 0;
 
+  function applyUpdatedOrder(updatedOrder: OrderManagementDetail) {
+    setDetails((current) =>
+      current?.status === "success" && current.orderId === updatedOrder.id
+        ? { ...current, order: updatedOrder }
+        : current,
+    );
+    onFulfillmentUpdated();
+  }
+
   async function updateStatus(input: OrderStatusUpdateInput) {
     if (!order || statusPending || orderEditPending || discountEditorOpen)
       return;
@@ -131,14 +147,9 @@ function OrderDetailsSheetContent({
     setStatusError(null);
     try {
       const updatedOrder = await updateOrderStatus(order.id, input);
-      setDetails((current) =>
-        current?.status === "success" && current.orderId === updatedOrder.id
-          ? { ...current, order: updatedOrder }
-          : current,
-      );
+      applyUpdatedOrder(updatedOrder);
       setCancelFormOpen(false);
       setCancelReason("");
-      onFulfillmentUpdated();
     } catch (reason) {
       setStatusError({
         orderId: order.id,
@@ -175,13 +186,8 @@ function OrderDetailsSheetContent({
         expectedUpdatedAt: order.updatedAt,
         expectedTotalBdt: draftTotalBdt,
       });
-      setDetails((current) =>
-        current?.status === "success" && current.orderId === updatedOrder.id
-          ? { ...current, order: updatedOrder }
-          : current,
-      );
+      applyUpdatedOrder(updatedOrder);
       closeItemsEditor();
-      onFulfillmentUpdated();
     } catch (reason) {
       setOrderEditError(
         reason instanceof Error
@@ -220,14 +226,9 @@ function OrderDetailsSheetContent({
         expectedManualDiscountBdt: order.manualDiscountBdt,
         reason: discountReason.trim(),
       });
-      setDetails((current) =>
-        current?.status === "success" && current.orderId === updatedOrder.id
-          ? { ...current, order: updatedOrder }
-          : current,
-      );
+      applyUpdatedOrder(updatedOrder);
       setDiscountEditorOpen(false);
       setDiscountReason("");
-      onFulfillmentUpdated();
     } catch (reason) {
       setOrderEditError(
         reason instanceof Error
@@ -284,6 +285,15 @@ function OrderDetailsSheetContent({
     ? draftMerchandiseBdt +
       order.delivery.grossAmountBdt -
       order.manualDiscountBdt
+    : 0;
+  const draftCodDueBdt = order
+    ? Math.max(0, draftTotalBdt - order.advancePaidBdt)
+    : 0;
+  const draftOverpaidBdt = order
+    ? Math.max(0, order.advancePaidBdt - draftTotalBdt)
+    : 0;
+  const refundableBdt = order
+    ? Math.max(0, order.advancePaidBdt - order.amountPayableBdt)
     : 0;
   const draftProblem =
     !order || !itemsDraft
@@ -480,39 +490,73 @@ function OrderDetailsSheetContent({
               )}
             </section>
 
-            <section
-              aria-labelledby="order-customer-heading"
-              className="grid min-w-0 gap-2 border-t border-border pt-4"
-            >
-              <h3 className="font-semibold" id="order-customer-heading">
-                Customer
-              </h3>
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                <p className="font-medium">{order.address.recipientName}</p>
-                <a
-                  aria-label={`Call ${order.address.recipientName} at ${order.address.phone}`}
-                  className="mt-1 inline-flex text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                  href={`tel:${order.address.phone}`}
+            {addressEditorOpen && order.canEditAddress ? (
+              <section
+                aria-labelledby="order-address-editor-heading"
+                className="grid gap-3 border-t border-border pt-4"
+              >
+                <h3 className="font-semibold" id="order-address-editor-heading">
+                  Edit customer and address
+                </h3>
+                <OrderAddressEditor
+                  key={order.updatedAt}
+                  onClose={() => setAddressEditorOpen(false)}
+                  onUpdated={applyUpdatedOrder}
+                  order={order}
+                />
+              </section>
+            ) : (
+              <>
+                <section
+                  aria-labelledby="order-customer-heading"
+                  className="grid min-w-0 gap-2 border-t border-border pt-4"
                 >
-                  {order.address.phone}
-                </a>
-              </div>
-            </section>
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="font-semibold" id="order-customer-heading">
+                      Customer
+                    </h3>
+                    {order.canEditAddress && (
+                      <Button
+                        disabled={statusPending || orderEditPending}
+                        onClick={() => setAddressEditorOpen(true)}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        <Pencil aria-hidden="true" />
+                        Edit address
+                      </Button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                    <p className="font-medium">{order.address.recipientName}</p>
+                    <a
+                      aria-label={`Call ${order.address.recipientName} at ${order.address.phone}`}
+                      className="mt-1 inline-flex text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                      href={`tel:${order.address.phone}`}
+                    >
+                      {order.address.phone}
+                    </a>
+                  </div>
+                  <CustomerHistoryNote history={order.customerHistory} />
+                </section>
 
-            <section
-              aria-labelledby="order-delivery-heading"
-              className="grid gap-2 border-t border-border pt-4"
-            >
-              <h3 className="font-semibold" id="order-delivery-heading">
-                Delivery address
-              </h3>
-              <p className="text-sm leading-relaxed">{deliveryAddress}</p>
-              {order.address.instructions && (
-                <p className="text-sm text-muted-foreground">
-                  Instructions: {order.address.instructions}
-                </p>
-              )}
-            </section>
+                <section
+                  aria-labelledby="order-delivery-heading"
+                  className="grid gap-2 border-t border-border pt-4"
+                >
+                  <h3 className="font-semibold" id="order-delivery-heading">
+                    Delivery address
+                  </h3>
+                  <p className="text-sm leading-relaxed">{deliveryAddress}</p>
+                  {order.address.instructions && (
+                    <p className="text-sm text-muted-foreground">
+                      Instructions: {order.address.instructions}
+                    </p>
+                  )}
+                </section>
+              </>
+            )}
 
             <section
               aria-labelledby="order-items-heading"
@@ -656,6 +700,8 @@ function OrderDetailsSheetContent({
               </ul>
             </section>
 
+            <OrderRestockPanel onUpdated={applyUpdatedOrder} order={order} />
+
             <dl className="grid gap-2 border-t border-border pt-4 text-sm">
               <DetailRow
                 label="Subtotal"
@@ -675,33 +721,52 @@ function OrderDetailsSheetContent({
                   amountBdt: getOrderDeliveryAmount(order),
                 })}
               />
+              {order.advancePaidBdt > 0 && (
+                <DetailRow
+                  label="Advance paid"
+                  value={`−${formatBdtPrice({ amountBdt: order.advancePaidBdt })}`}
+                />
+              )}
               <DetailRow
                 className="border-t border-border pt-3 text-base font-semibold"
                 label="COD due"
-                value={formatBdtPrice({ amountBdt: order.codAmountDueBdt })}
+                value={`${formatBdtPrice({ amountBdt: order.codAmountDueBdt })}${isOrderPaidInFull(order) ? " · Paid in full" : ""}`}
               />
+              {refundableBdt > 0 && (
+                <DetailRow
+                  label="Refundable advance"
+                  value={formatBdtPrice({ amountBdt: refundableBdt })}
+                />
+              )}
             </dl>
 
-            {order.canEditDiscount && (
+            {(order.canEditDiscount || order.canEditAddress) && (
               <div className="grid gap-3">
                 {!discountEditorOpen && (
-                  <div className="flex justify-end">
-                    <Button
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <OrderFreeDeliveryButton
                       disabled={statusPending || orderEditPending}
-                      onClick={() => {
-                        setDiscountAmountBdt(String(order.manualDiscountBdt));
-                        setDiscountReason("");
-                        setOrderEditError(null);
-                        setDiscountEditorOpen(true);
-                      }}
-                      size="sm"
-                      type="button"
-                      variant="outline"
-                    >
-                      {order.manualDiscountBdt > 0
-                        ? "Edit discount"
-                        : "Add discount"}
-                    </Button>
+                      onUpdated={applyUpdatedOrder}
+                      order={order}
+                    />
+                    {order.canEditDiscount && (
+                      <Button
+                        disabled={statusPending || orderEditPending}
+                        onClick={() => {
+                          setDiscountAmountBdt(String(order.manualDiscountBdt));
+                          setDiscountReason("");
+                          setOrderEditError(null);
+                          setDiscountEditorOpen(true);
+                        }}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        {order.manualDiscountBdt > 0
+                          ? "Edit discount"
+                          : "Add discount"}
+                      </Button>
+                    )}
                   </div>
                 )}
                 {discountEditorOpen && (
@@ -754,10 +819,13 @@ function OrderDetailsSheetContent({
                       <span className="text-right">
                         {discountInputValid
                           ? formatBdtPrice({
-                              amountBdt:
+                              amountBdt: Math.max(
+                                0,
                                 order.merchandiseGrossBdt -
-                                discountPreviewBdt +
-                                order.delivery.grossAmountBdt,
+                                  discountPreviewBdt +
+                                  order.delivery.grossAmountBdt -
+                                  order.advancePaidBdt,
+                              ),
                             })
                           : "—"}
                       </span>
@@ -819,6 +887,13 @@ function OrderDetailsSheetContent({
               </div>
             )}
 
+            <OrderPaymentsPanel
+              disabled={statusPending || orderEditPending || discountEditorOpen}
+              locked={pathaoBookingLocksChanges}
+              onUpdated={applyUpdatedOrder}
+              order={order}
+            />
+
             <PathaoBookingPanel
               onFulfillmentUpdated={() => {
                 onFulfillmentUpdated();
@@ -866,7 +941,15 @@ function OrderDetailsSheetContent({
                 {formatBdtPrice({ amountBdt: order.delivery.grossAmountBdt })}{" "}
                 delivery
                 {order.manualDiscountBdt > 0 &&
-                  ` and −${formatBdtPrice({ amountBdt: order.manualDiscountBdt })} discount`}
+                  `, −${formatBdtPrice({ amountBdt: order.manualDiscountBdt })} discount`}
+                {order.advancePaidBdt > 0 &&
+                  `, −${formatBdtPrice({ amountBdt: order.advancePaidBdt })} advance`}
+                {!draftProblem && draftOverpaidBdt > 0 && (
+                  <span className="block text-foreground">
+                    Customer overpaid by{" "}
+                    {formatBdtPrice({ amountBdt: draftOverpaidBdt })}
+                  </span>
+                )}
               </span>
             </span>
             <span className="font-semibold tabular-nums">
@@ -874,12 +957,12 @@ function OrderDetailsSheetContent({
                 "—"
               ) : (
                 <>
-                  {draftTotalBdt !== order.totalBdt && (
+                  {draftCodDueBdt !== order.codAmountDueBdt && (
                     <del className="mr-2 text-sm font-normal text-muted-foreground">
-                      {formatBdtPrice({ amountBdt: order.totalBdt })}
+                      {formatBdtPrice({ amountBdt: order.codAmountDueBdt })}
                     </del>
                   )}
-                  {formatBdtPrice({ amountBdt: draftTotalBdt })}
+                  {formatBdtPrice({ amountBdt: draftCodDueBdt })}
                 </>
               )}
             </span>

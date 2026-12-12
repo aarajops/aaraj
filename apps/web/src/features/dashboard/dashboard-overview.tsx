@@ -42,6 +42,8 @@ export function DashboardOverviewView({
   overview: DashboardOverview;
   range: DashboardRange;
 }) {
+  const { codReconciledBdt, advanceReceivedBdt, refundedBdt } =
+    overview.summary;
   const cancelledNote = overview.summary.cancelledOrders
     ? `Includes ${count.format(overview.summary.cancelledOrders)} cancelled`
     : undefined;
@@ -77,16 +79,27 @@ export function DashboardOverviewView({
           }
         />
         <MetricCard
-          help="Current value of non-cancelled orders in this period. This is not cash collected."
+          help="Cash on delivery plus advances on non-cancelled orders in this period, less refunds on returned items."
           icon={Banknote}
-          title="COD order value"
-          value={<CurrencyValue value={overview.summary.currentCodValueBdt} />}
+          title="Order value"
+          value={<CurrencyValue value={overview.summary.orderValueBdt} />}
         />
         <MetricCard
-          help="Net total of recorded COD reconciliation changes in this period. It can be negative."
+          detail={[
+            `COD ${formatBdtPrice({ amountBdt: codReconciledBdt })}`,
+            `Advance ${formatBdtPrice({ amountBdt: advanceReceivedBdt })}`,
+            ...(refundedBdt > 0
+              ? [`Refunded ${formatBdtPrice({ amountBdt: refundedBdt })}`]
+              : []),
+          ].join(" · ")}
+          help="Reconciled COD plus advances received in this period, less refunds. It can be negative."
           icon={BadgeCheck}
-          title="COD reconciled"
-          value={<CurrencyValue value={overview.summary.codReconciledBdt} />}
+          title="Money received"
+          value={
+            <CurrencyValue
+              value={codReconciledBdt + advanceReceivedBdt - refundedBdt}
+            />
+          }
         />
         <MetricCard
           icon={ClipboardList}

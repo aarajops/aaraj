@@ -53,5 +53,6 @@
   "0077_combo_order_cod_rules.sql": "compatible",
   "0078_order_item_quantity_decrease.sql": "compatible",
   "0079_undo_early_pathao_handoff.sql": "compatible",
-  "0080_regular_order_delivery_outcomes.sql": "compatible"
+  "0080_regular_order_delivery_outcomes.sql": "compatible",
+  "0081_order_payments_returns_and_address.sql": "compatible"
 }

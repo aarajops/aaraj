@@ -3,14 +3,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  BANGLADESH_GEOGRAPHY_VERSION,
-  CheckoutAddressInputSchema,
   MAX_CART_LINES,
   ManualOrderCustomerSchema,
   ManualOrderInputSchema,
-  type BangladeshGeography,
   type ManualOrderCustomer,
   type ManualOrderPreview,
+  type OrderManagementDetail,
 } from "@aaraj/contracts";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { X } from "lucide-react";
@@ -19,17 +17,30 @@ import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { SearchableSelect } from "@/components/searchable-select";
-import { Textarea } from "@/components/ui/textarea";
-import { fetchBangladeshGeography } from "@/features/cart/quote-client";
 import { searchManualOrderAccounts } from "@/features/customers/customers-client";
 import { formatBdtPrice } from "@/lib/currency";
+import { CustomerHistoryNote } from "./customer-history-note";
 import {
   createManualOrder,
   OrderRequestError,
   previewManualOrder,
 } from "./orders-client";
+import {
+  OrderAddressFields,
+  orderAddressDraftSchema,
+  toCheckoutAddressInput,
+  toOrderAddressDraft,
+  useBangladeshGeography,
+  type OrderAddressDraft,
+} from "./order-address-fields";
 import type { OrderItems } from "./order-item-card";
+import {
+  emptyOrderPaymentDraft,
+  OrderAmountField,
+  OrderPaymentFields,
+  parseOrderPaymentDraft,
+  type OrderPaymentDraft,
+} from "./order-payment-fields";
 import { OrderItemsEditor } from "./order-items-editor";
 
 const manualVariantLineFormSchema =
@@ -49,31 +60,24 @@ const manualComboLineFormSchema =
 
 const manualOrderFormSchema = z.object({
   selectedCustomer: ManualOrderCustomerSchema.nullable(),
-  address: z.object({
-    recipientName: CheckoutAddressInputSchema.shape.recipientName,
-    phone: CheckoutAddressInputSchema.shape.phone,
-    divisionId: z.string().min(1, "Choose a division.").pipe(z.uuid()),
-    districtId: z.string().min(1, "Choose a district.").pipe(z.uuid()),
-    upazilaId: z.union([z.literal(""), z.uuid()]),
-    doorstepDetails: CheckoutAddressInputSchema.shape.doorstepDetails,
-  }),
+  address: orderAddressDraftSchema,
   lines: z.array(manualVariantLineFormSchema).max(MAX_CART_LINES),
   combos: z.array(manualComboLineFormSchema).max(MAX_CART_LINES),
   manualDiscountBdt: z
     .number({ error: "Enter a whole amount." })
     .int({ error: "Enter a whole amount." })
     .min(0, { error: "Enter 0 or more." }),
+  freeDelivery: z.boolean(),
 });
 
 type ManualOrderFormValues = z.infer<typeof manualOrderFormSchema>;
-type AddressDraft = ManualOrderFormValues["address"];
 
 type PreviewState = {
   requestKey: string;
   value: ManualOrderPreview;
 };
 
-const emptyAddress: AddressDraft = {
+const emptyAddress: OrderAddressDraft = {
   recipientName: "",
   phone: "",
   divisionId: "",
@@ -88,9 +92,14 @@ const emptyManualOrderForm: ManualOrderFormValues = {
   lines: [],
   combos: [],
   manualDiscountBdt: 0,
+  freeDelivery: false,
 };
 
-export function ManualOrderForm() {
+export function ManualOrderForm({
+  exchangeFrom = null,
+}: {
+  exchangeFrom?: OrderManagementDetail | null;
+}) {
   const router = useRouter();
   const {
     control,
@@ -100,7 +109,12 @@ export function ManualOrderForm() {
     formState: { errors, isValid },
   } = useForm<ManualOrderFormValues>({
     resolver: zodResolver(manualOrderFormSchema),
-    defaultValues: emptyManualOrderForm,
+    defaultValues: exchangeFrom
+      ? {
+          ...emptyManualOrderForm,
+          address: toOrderAddressDraft(exchangeFrom.address),
+        }
+      : emptyManualOrderForm,
     mode: "onChange",
   });
   const address = useWatch({ control, name: "address" });
@@ -110,8 +124,8 @@ export function ManualOrderForm() {
   const combos =
     useWatch({ control, name: "combos" }) ?? emptyManualOrderForm.combos;
   const manualDiscountBdt = useWatch({ control, name: "manualDiscountBdt" });
-  const [geography, setGeography] = useState<BangladeshGeography | null>(null);
-  const [geographyError, setGeographyError] = useState(false);
+  const freeDelivery = useWatch({ control, name: "freeDelivery" });
+  const { geography, geographyError } = useBangladeshGeography();
   const [customerSearch, setCustomerSearch] = useState("");
   const [customerResults, setCustomerResults] = useState<ManualOrderCustomer[]>(
     [],
@@ -121,26 +135,13 @@ export function ManualOrderForm() {
   const [itemsComplete, setItemsComplete] = useState(true);
   const [previewState, setPreviewState] = useState<PreviewState | null>(null);
   const [agreedRequestKey, setAgreedRequestKey] = useState("");
+  const [advanceDraft, setAdvanceDraft] = useState(emptyOrderPaymentDraft);
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const createCommand = useRef<{ fingerprint: string; key: string } | null>(
     null,
   );
   const customerSearchId = useId();
-
-  useEffect(() => {
-    let active = true;
-    void fetchBangladeshGeography()
-      .then((value) => {
-        if (active) setGeography(value);
-      })
-      .catch(() => {
-        if (active) setGeographyError(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     const search = customerSearch.trim();
@@ -172,37 +173,11 @@ export function ManualOrderForm() {
     };
   }, [customerSearch, selectedCustomer]);
 
-  const divisionOptions =
-    geography?.locations.filter((location) => location.level === "division") ??
-    [];
-  const districtOptions =
-    geography?.locations.filter(
-      (location) =>
-        location.level === "district" &&
-        location.parentId === address.divisionId,
-    ) ?? [];
-  const upazilaOptions =
-    geography?.locations.filter(
-      (location) =>
-        location.level === "upazila" &&
-        location.parentId === address.districtId,
-    ) ?? [];
-
   const inputResult = useMemo(() => {
     if (!geography) return null;
-    const checkoutAddress = {
-      recipientName: address.recipientName,
-      phone: address.phone,
-      geographyVersion:
-        geography.datasetVersion || BANGLADESH_GEOGRAPHY_VERSION,
-      divisionId: address.divisionId,
-      districtId: address.districtId,
-      ...(address.upazilaId ? { upazilaId: address.upazilaId } : {}),
-      doorstepDetails: address.doorstepDetails,
-    };
     return ManualOrderInputSchema.safeParse({
       customerId: selectedCustomer?.id ?? null,
-      address: checkoutAddress,
+      address: toCheckoutAddressInput(address, geography),
       lines: lines.map(({ variantId, quantity }) => ({ variantId, quantity })),
       combos: combos.map(
         ({ lineId, productId, comboRevision, quantity, selections }) => ({
@@ -214,8 +189,17 @@ export function ManualOrderForm() {
         }),
       ),
       manualDiscountBdt,
+      freeDelivery,
     });
-  }, [address, combos, geography, lines, manualDiscountBdt, selectedCustomer]);
+  }, [
+    address,
+    combos,
+    freeDelivery,
+    geography,
+    lines,
+    manualDiscountBdt,
+    selectedCustomer,
+  ]);
   const validInput = inputResult?.success ? inputResult.data : null;
   const requestKey = validInput ? JSON.stringify(validInput) : "";
   const preview =
@@ -223,6 +207,19 @@ export function ManualOrderForm() {
       ? previewState.value
       : null;
   const agreed = Boolean(preview && agreedRequestKey === requestKey);
+  const maximumPaidBdt = exchangeFrom
+    ? Math.min(
+        exchangeFrom.exchangeableBdt,
+        preview?.totalBdt ?? Number.MAX_SAFE_INTEGER,
+      )
+    : (preview?.totalBdt ?? null);
+  const paid = parseOrderPaymentDraft(
+    advanceDraft,
+    maximumPaidBdt ?? Number.MAX_SAFE_INTEGER,
+  );
+  const paidValid =
+    paid !== null || (!exchangeFrom && advanceDraft.amount === "");
+  const codDueBdt = preview ? preview.totalBdt - (paid?.amountBdt ?? 0) : 0;
 
   function chooseCustomer(customer: ManualOrderCustomer) {
     setValue("selectedCustomer", customer, {
@@ -247,6 +244,23 @@ export function ManualOrderForm() {
       shouldValidate: true,
     });
     setPreviewState(null);
+    setAgreedRequestKey("");
+  }
+
+  function changeAddress(changes: Partial<OrderAddressDraft>) {
+    for (const field of Object.keys(changes) as Array<
+      keyof OrderAddressDraft
+    >) {
+      setValue(`address.${field}`, changes[field] ?? "", {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+    }
+    setErrorMessage(null);
+  }
+
+  function changePaid(draft: OrderPaymentDraft) {
+    setAdvanceDraft(draft);
     setAgreedRequestKey("");
   }
 
@@ -291,8 +305,8 @@ export function ManualOrderForm() {
   }
 
   async function submitOrder() {
-    if (!validInput || !preview || !agreed) return;
-    const fingerprint = `${requestKey}:${preview.fingerprint}`;
+    if (!validInput || !preview || !agreed || !paidValid) return;
+    const fingerprint = `${requestKey}:${preview.fingerprint}:${JSON.stringify(paid)}`;
     if (createCommand.current?.fingerprint !== fingerprint) {
       createCommand.current = {
         fingerprint,
@@ -308,6 +322,11 @@ export function ManualOrderForm() {
           acceptedTotalBdt: preview.totalBdt,
           previewFingerprint: preview.fingerprint,
           customerAgreed: true,
+          advance: exchangeFrom ? null : paid,
+          exchange:
+            exchangeFrom && paid
+              ? { orderId: exchangeFrom.id, creditBdt: paid.amountBdt }
+              : null,
         },
         createCommand.current.key,
       );
@@ -338,89 +357,91 @@ export function ManualOrderForm() {
       noValidate
       onSubmit={handleSubmit(() => requestPreview())}
     >
-      <section className="grid gap-4 rounded-xl border border-border bg-card p-4 sm:p-6">
-        <div>
-          <h2 className="text-lg font-semibold">Customer</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Link an existing account or create this as a staff-managed guest
-            Order.
-          </p>
-        </div>
-        {selectedCustomer ? (
-          <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-3">
-            <div className="min-w-0">
-              <p className="font-medium">{selectedCustomer.name}</p>
-              <p className="truncate text-sm text-muted-foreground">
-                {selectedCustomer.email}
-              </p>
-            </div>
-            <Button
-              aria-label="Remove linked customer account"
-              onClick={clearCustomer}
-              size="icon-sm"
-              type="button"
-              variant="ghost"
-            >
-              <X aria-hidden="true" />
-            </Button>
+      {!exchangeFrom && (
+        <section className="grid gap-4 rounded-xl border border-border bg-card p-4 sm:p-6">
+          <div>
+            <h2 className="text-lg font-semibold">Customer</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Link an existing account or create this as a staff-managed guest
+              Order.
+            </p>
           </div>
-        ) : (
-          <div className="grid gap-2">
-            <label className="text-sm font-medium" htmlFor={customerSearchId}>
-              Search existing customer accounts (optional)
-            </label>
-            <Input
-              autoComplete="off"
-              id={customerSearchId}
-              onChange={(event) => {
-                const value = event.target.value;
-                setCustomerSearch(value);
-                setCustomerResults([]);
-                setCustomerError(false);
-                setCustomerLoading(value.trim().length >= 2);
-              }}
-              placeholder="Name or email"
-              type="search"
-              value={customerSearch}
-            />
-            {customerLoading && (
-              <p className="text-sm text-muted-foreground" role="status">
-                Searching customers…
-              </p>
-            )}
-            {customerError && (
-              <p className="text-sm text-destructive" role="alert">
-                Customer search failed. You can continue with a guest Order.
-              </p>
-            )}
-            {customerResults.length > 0 && (
-              <div className="grid divide-y rounded-lg border border-border">
-                {customerResults.map((customer) => (
-                  <button
-                    className="flex min-h-12 items-center justify-between gap-4 px-3 py-2 text-left text-sm hover:bg-muted"
-                    key={customer.id}
-                    onClick={() => chooseCustomer(customer)}
-                    type="button"
-                  >
-                    <span className="font-medium">{customer.name}</span>
-                    <span className="text-muted-foreground">
-                      {customer.email}
-                    </span>
-                  </button>
-                ))}
+          {selectedCustomer ? (
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-3">
+              <div className="min-w-0">
+                <p className="font-medium">{selectedCustomer.name}</p>
+                <p className="truncate text-sm text-muted-foreground">
+                  {selectedCustomer.email}
+                </p>
               </div>
-            )}
-            {customerSearch.trim().length >= 2 &&
-              !customerLoading &&
-              !customerError &&
-              customerResults.length === 0 && (
-                <p className="text-sm text-muted-foreground">
-                  No existing account found. Continue as a guest Order.
+              <Button
+                aria-label="Remove linked customer account"
+                onClick={clearCustomer}
+                size="icon-sm"
+                type="button"
+                variant="ghost"
+              >
+                <X aria-hidden="true" />
+              </Button>
+            </div>
+          ) : (
+            <div className="grid gap-2">
+              <label className="text-sm font-medium" htmlFor={customerSearchId}>
+                Search existing customer accounts (optional)
+              </label>
+              <Input
+                autoComplete="off"
+                id={customerSearchId}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setCustomerSearch(value);
+                  setCustomerResults([]);
+                  setCustomerError(false);
+                  setCustomerLoading(value.trim().length >= 2);
+                }}
+                placeholder="Name or email"
+                type="search"
+                value={customerSearch}
+              />
+              {customerLoading && (
+                <p className="text-sm text-muted-foreground" role="status">
+                  Searching customers…
                 </p>
               )}
-          </div>
-        )}
-      </section>
+              {customerError && (
+                <p className="text-sm text-destructive" role="alert">
+                  Customer search failed. You can continue with a guest Order.
+                </p>
+              )}
+              {customerResults.length > 0 && (
+                <div className="grid divide-y rounded-lg border border-border">
+                  {customerResults.map((customer) => (
+                    <button
+                      className="flex min-h-12 items-center justify-between gap-4 px-3 py-2 text-left text-sm hover:bg-muted"
+                      key={customer.id}
+                      onClick={() => chooseCustomer(customer)}
+                      type="button"
+                    >
+                      <span className="font-medium">{customer.name}</span>
+                      <span className="text-muted-foreground">
+                        {customer.email}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {customerSearch.trim().length >= 2 &&
+                !customerLoading &&
+                !customerError &&
+                customerResults.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    No existing account found. Continue as a guest Order.
+                  </p>
+                )}
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="grid gap-4 rounded-xl border border-border bg-card p-4 sm:p-6">
         <div>
@@ -429,198 +450,19 @@ export function ManualOrderForm() {
             Enter the recipient and the Bangladesh delivery destination.
           </p>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label className="grid gap-2 text-sm font-medium">
-            Recipient name
-            <Input
-              aria-invalid={Boolean(errors.address?.recipientName)}
-              aria-describedby={
-                errors.address?.recipientName
-                  ? "manual-order-recipient-error"
-                  : undefined
-              }
-              autoComplete="name"
-              id="manual-order-recipient-name"
-              maxLength={120}
-              {...register("address.recipientName", {
-                onChange: () => setErrorMessage(null),
-              })}
-            />
-            {errors.address?.recipientName?.message && (
-              <p
-                className="text-sm text-destructive"
-                id="manual-order-recipient-error"
-                role="alert"
-              >
-                {errors.address.recipientName.message}
-              </p>
-            )}
-          </label>
-          <label className="grid gap-2 text-sm font-medium">
-            Bangladesh mobile number
-            <Input
-              aria-invalid={Boolean(errors.address?.phone)}
-              aria-describedby={
-                errors.address?.phone ? "manual-order-phone-error" : undefined
-              }
-              autoComplete="tel"
-              id="manual-order-phone"
-              maxLength={32}
-              placeholder="01XXXXXXXXX"
-              type="tel"
-              {...register("address.phone", {
-                onChange: () => setErrorMessage(null),
-              })}
-            />
-            {errors.address?.phone?.message && (
-              <p
-                className="text-sm text-destructive"
-                id="manual-order-phone-error"
-                role="alert"
-              >
-                {errors.address.phone.message}
-              </p>
-            )}
-          </label>
-          <div className="grid gap-2 text-sm font-medium">
-            <label htmlFor="manual-order-division">Division</label>
-            <SearchableSelect
-              aria-invalid={Boolean(errors.address?.divisionId)}
-              aria-describedby={
-                errors.address?.divisionId
-                  ? "manual-order-division-error"
-                  : undefined
-              }
-              disabled={!geography}
-              id="manual-order-division"
-              onValueChange={(value) => {
-                setValue("address.divisionId", value ?? "", {
-                  shouldDirty: true,
-                  shouldValidate: true,
-                });
-                setValue("address.districtId", "", {
-                  shouldDirty: true,
-                  shouldValidate: true,
-                });
-                setValue("address.upazilaId", "", {
-                  shouldDirty: true,
-                  shouldValidate: true,
-                });
-                setErrorMessage(null);
-              }}
-              options={divisionOptions.map((location) => ({
-                value: location.id,
-                label: location.name,
-              }))}
-              placeholder="Choose division"
-              searchPlaceholder="Search divisions..."
-              value={address.divisionId || null}
-            />
-            {errors.address?.divisionId?.message && (
-              <p
-                className="text-sm text-destructive"
-                id="manual-order-division-error"
-                role="alert"
-              >
-                {errors.address.divisionId.message}
-              </p>
-            )}
-          </div>
-          <div className="grid gap-2 text-sm font-medium">
-            <label htmlFor="manual-order-district">District</label>
-            <SearchableSelect
-              aria-invalid={Boolean(errors.address?.districtId)}
-              aria-describedby={
-                errors.address?.districtId
-                  ? "manual-order-district-error"
-                  : undefined
-              }
-              disabled={!address.divisionId}
-              id="manual-order-district"
-              onValueChange={(value) => {
-                setValue("address.districtId", value ?? "", {
-                  shouldDirty: true,
-                  shouldValidate: true,
-                });
-                setValue("address.upazilaId", "", {
-                  shouldDirty: true,
-                  shouldValidate: true,
-                });
-                setErrorMessage(null);
-              }}
-              options={districtOptions.map((location) => ({
-                value: location.id,
-                label: location.name,
-              }))}
-              placeholder="Choose district"
-              searchPlaceholder="Search districts..."
-              value={address.districtId || null}
-            />
-            {errors.address?.districtId?.message && (
-              <p
-                className="text-sm text-destructive"
-                id="manual-order-district-error"
-                role="alert"
-              >
-                {errors.address.districtId.message}
-              </p>
-            )}
-          </div>
-          <div className="grid gap-2 text-sm font-medium">
-            <label htmlFor="manual-order-upazila">Upazila (optional)</label>
-            <SearchableSelect
-              disabled={!address.districtId || upazilaOptions.length === 0}
-              id="manual-order-upazila"
-              noneLabel="No upazila"
-              onValueChange={(value) => {
-                setValue("address.upazilaId", value ?? "", {
-                  shouldDirty: true,
-                  shouldValidate: true,
-                });
-                setErrorMessage(null);
-              }}
-              options={upazilaOptions.map((location) => ({
-                value: location.id,
-                label: location.name,
-              }))}
-              placeholder="Choose upazila"
-              searchPlaceholder="Search upazilas..."
-              value={address.upazilaId || null}
-            />
-          </div>
-          <label className="grid gap-2 text-sm font-medium sm:col-span-2">
-            Street address and delivery instructions
-            <Textarea
-              aria-invalid={Boolean(errors.address?.doorstepDetails)}
-              aria-describedby={
-                errors.address?.doorstepDetails
-                  ? "manual-order-address-error"
-                  : undefined
-              }
-              autoComplete="street-address"
-              id="manual-order-doorstep-details"
-              maxLength={400}
-              placeholder="House, road, area, landmark"
-              {...register("address.doorstepDetails", {
-                onChange: () => setErrorMessage(null),
-              })}
-            />
-            {errors.address?.doorstepDetails?.message && (
-              <p
-                className="text-sm text-destructive"
-                id="manual-order-address-error"
-                role="alert"
-              >
-                {errors.address.doorstepDetails.message}
-              </p>
-            )}
-          </label>
-        </div>
-        {geographyError && (
-          <p className="text-sm text-destructive" role="alert">
-            Delivery areas could not be loaded. Refresh this page and try again.
-          </p>
-        )}
+        <OrderAddressFields
+          errors={{
+            recipientName: errors.address?.recipientName?.message,
+            phone: errors.address?.phone?.message,
+            divisionId: errors.address?.divisionId?.message,
+            districtId: errors.address?.districtId?.message,
+            doorstepDetails: errors.address?.doorstepDetails?.message,
+          }}
+          geography={geography}
+          geographyError={geographyError}
+          onChange={changeAddress}
+          value={address}
+        />
       </section>
 
       <section className="grid gap-4 rounded-xl border border-border bg-card p-4 sm:p-6">
@@ -677,9 +519,41 @@ export function ManualOrderForm() {
           )}
         </label>
 
+        <label className="flex w-fit items-center gap-3 text-sm font-medium">
+          <Checkbox
+            checked={freeDelivery}
+            disabled={busy}
+            onCheckedChange={(checked) =>
+              setValue("freeDelivery", checked === true, { shouldDirty: true })
+            }
+          />
+          Free delivery
+        </label>
+
+        <div className="max-w-md">
+          {exchangeFrom ? (
+            <OrderAmountField
+              disabled={busy}
+              label="Value of the returned item"
+              maximumBdt={maximumPaidBdt}
+              onChange={(amount) => changePaid({ ...advanceDraft, amount })}
+              value={advanceDraft.amount}
+            />
+          ) : (
+            <OrderPaymentFields
+              amountLabel="Advance paid (optional)"
+              disabled={busy}
+              draft={advanceDraft}
+              maximumBdt={maximumPaidBdt}
+              onChange={changePaid}
+            />
+          )}
+        </div>
+
         {preview && (
           <div className="grid gap-3 rounded-lg border border-border p-4">
             <h3 className="font-semibold">Current COD total</h3>
+            <CustomerHistoryNote history={preview.customerHistory} />
             <div className="divide-y">
               {preview.lines
                 .filter((line) => line.comboGroupId === null)
@@ -727,11 +601,14 @@ export function ManualOrderForm() {
                 label="Delivery"
                 amountBdt={preview.deliveryAmountBdt}
               />
-              <PriceRow
-                label="COD amount due"
-                amountBdt={preview.totalBdt}
-                strong
-              />
+              {paid && (
+                <PriceRow
+                  label={exchangeFrom ? "Exchange credit" : "Advance paid"}
+                  amountBdt={paid.amountBdt}
+                  negative
+                />
+              )}
+              <PriceRow label="COD amount due" amountBdt={codDueBdt} strong />
             </dl>
             <label className="flex items-start gap-3 border-t border-border pt-3 text-sm">
               <Checkbox
@@ -742,13 +619,19 @@ export function ManualOrderForm() {
                 }
               />
               <span>
-                The customer agreed to pay{" "}
-                {formatBdtPrice({ amountBdt: preview.totalBdt })} by cash on
-                delivery.
+                {codDueBdt === 0 ? (
+                  "The customer agreed to this order and has nothing more to pay."
+                ) : (
+                  <>
+                    The customer agreed to pay{" "}
+                    {formatBdtPrice({ amountBdt: codDueBdt })} by cash on
+                    delivery.
+                  </>
+                )}
               </span>
             </label>
             <Button
-              disabled={busy || !agreed}
+              disabled={busy || !agreed || !paidValid}
               onClick={() => void submitOrder()}
               type="button"
             >

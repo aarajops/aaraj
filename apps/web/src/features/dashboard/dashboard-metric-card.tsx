@@ -28,15 +28,15 @@ export function DashboardMetricsLoading() {
     >
       <MetricCard icon={ShoppingBag} title="Orders placed" value={null} />
       <MetricCard
-        help="Current value of non-cancelled orders in this period. This is not cash collected."
+        help="Cash on delivery plus advances on non-cancelled orders in this period, less refunds on returned items."
         icon={Banknote}
-        title="COD order value"
+        title="Order value"
         value={null}
       />
       <MetricCard
-        help="Net total of recorded COD reconciliation changes in this period. It can be negative."
+        help="Reconciled COD plus advances received in this period, less refunds. It can be negative."
         icon={BadgeCheck}
-        title="COD reconciled"
+        title="Money received"
         value={null}
       />
       <MetricCard icon={ClipboardList} title="Needs action" value={null} />

@@ -239,19 +239,10 @@ export class QuoteService {
     return this.toPublicQuote(saved);
   }
 
-  private async priceSelection(
-    selections: readonly { variantId: string; quantity: number }[],
+  async resolveDelivery(
     input: QuoteDestinationInput,
     transaction?: AuditTransaction,
-    knownVariants?: readonly PurchasableCatalogVariant[],
-    comboLines: readonly AssistedComboLine[] = [],
-    knownCombos?: readonly PurchasableCatalogCombo[],
   ) {
-    if (selections.length === 0 && comboLines.length === 0) {
-      throw new UnprocessableEntityException(
-        "Add an item before requesting a quote.",
-      );
-    }
     const destination = await this.geography.resolveDestination(
       input,
       transaction,
@@ -268,6 +259,26 @@ export class QuoteService {
           destination.district.id,
           destination.upazila?.id,
         );
+    return { destination, tariff };
+  }
+
+  private async priceSelection(
+    selections: readonly { variantId: string; quantity: number }[],
+    input: QuoteDestinationInput,
+    transaction?: AuditTransaction,
+    knownVariants?: readonly PurchasableCatalogVariant[],
+    comboLines: readonly AssistedComboLine[] = [],
+    knownCombos?: readonly PurchasableCatalogCombo[],
+  ) {
+    if (selections.length === 0 && comboLines.length === 0) {
+      throw new UnprocessableEntityException(
+        "Add an item before requesting a quote.",
+      );
+    }
+    const { destination, tariff } = await this.resolveDelivery(
+      input,
+      transaction,
+    );
     const requestedVariantIds = [
       ...new Set([
         ...selections.map(({ variantId }) => variantId),
