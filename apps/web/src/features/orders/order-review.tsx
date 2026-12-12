@@ -32,6 +32,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatBdtPrice } from "@/lib/currency";
 import {
   dispatchCodOrder,
+  fetchManagedOrder,
   OrderRequestError,
   recordOrderCodCollection,
   recordOrderComboFulfillmentOutcome,
@@ -688,6 +689,11 @@ export function OrderReview({
         <PathaoBookingPanel
           handoffError={error}
           handoffPending={pending}
+          onFulfillmentUpdated={() =>
+            void fetchManagedOrder(order.id)
+              .then(applyOrderUpdate)
+              .catch(() => undefined)
+          }
           onRecordPickup={recordPathaoPickup}
           order={order}
         />

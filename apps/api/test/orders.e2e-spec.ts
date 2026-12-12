@@ -4921,6 +4921,66 @@ describe("COD Orders and checkout", () => {
     });
   });
 
+  it("records failed, partial, full, and returned deliveries for regular items", async () => {
+    const recordOutcome = async (
+      orderId: string,
+      outcome: string,
+      acceptedItems?: { variantId: string; quantity: number }[],
+    ) => {
+      const response = await request(app.getHttpServer())
+        .post(
+          `${API_V1_BASE_PATH}/orders/manage/${orderId}/fulfillment-outcome`,
+        )
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .send({ outcome, reason: "Verified with the courier", acceptedItems })
+        .expect(201);
+      return response.body;
+    };
+    const createDispatchedOrder = async () => {
+      const fixture = await createGuestOrder(4);
+      const placed = await managedOrder(fixture.id);
+      const order = await saveItems(
+        placed,
+        { lines: [{ variantId: fixture.variantId, quantity: 2 }], combos: [] },
+        placed.totalBdt + placed.lines[0].unitPriceBdt,
+      ).expect(200);
+      await request(app.getHttpServer())
+        .patch(`${API_V1_BASE_PATH}/orders/manage/${fixture.id}/discount`)
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .send({
+          manualDiscountBdt: 100,
+          expectedManualDiscountBdt: 0,
+          reason: "Loyal customer",
+        })
+        .expect(200);
+      await confirmOrder(fixture.id);
+      await dispatchOrder(fixture.id, staff.cookie).expect(201);
+      return { ...fixture, totalBdt: order.body.totalBdt - 100 };
+    };
+
+    const order = await createDispatchedOrder();
+    expect(await recordOutcome(order.id, "delivery_failed")).toMatchObject({
+      fulfillmentStatus: "delivery_failed",
+      codAmountDueBdt: 0,
+    });
+    expect(
+      await recordOutcome(order.id, "partially_delivered", [
+        { variantId: order.variantId, quantity: 1 },
+      ]),
+    ).toMatchObject({ codAmountDueBdt: order.totalBdt - 250 + 50 });
+    expect(await recordOutcome(order.id, "delivered")).toMatchObject({
+      codAmountDueBdt: order.totalBdt,
+    });
+
+    const returned = await createDispatchedOrder();
+    expect(await recordOutcome(returned.id, "returned")).toMatchObject({
+      fulfillmentStatus: "returned",
+      codAmountDueBdt: 0,
+    });
+  });
+
   it("serializes two staff dispatches to one inventory consumption", async () => {
     const fixture = await createGuestOrder(2);
     await confirmOrder(fixture.id);
@@ -5375,6 +5435,153 @@ describe("COD Orders and checkout", () => {
       .expect(200);
     expect(cancelledOrder.body.status).toBe("cancelled");
     expect((await stockFor(fixture.variantId)).quantityReserved).toBe(0);
+  });
+
+  async function createEarlyPathaoHandoff() {
+    const fixture = await createGuestOrder(1);
+    await confirmOrder(fixture.id);
+    const order = (await orderById(fixture.id))!;
+    const provider = mockPathaoApi({ orderReference: order.reference });
+    const managementPath = `${API_V1_BASE_PATH}/delivery/pathao/manage/orders/${fixture.id}`;
+    const manage = (action: "book" | "sync-status") =>
+      request(app.getHttpServer())
+        .post(`${managementPath}/${action}`)
+        .set("Origin", origin)
+        .set("Cookie", staff.cookie)
+        .set("Idempotency-Key", randomUUID())
+        .send();
+    const recordPickup = (consignmentId: string) =>
+      dispatchOrder(fixture.id, staff.cookie, randomUUID(), {
+        deliveryProvider: "pathao",
+        deliveryOperator: "Pathao Courier",
+        handoffReference: consignmentId,
+      });
+    const booking = await manage("book").expect(201);
+    const consignmentId = booking.body.consignmentId as string;
+    await recordPickup(consignmentId).expect(201);
+    expect(await stockFor(fixture.variantId)).toMatchObject({
+      quantityOnHand: 0,
+      quantityReserved: 0,
+    });
+    const sendCancellation = () =>
+      request(app.getHttpServer())
+        .post(`${API_V1_BASE_PATH}/delivery/pathao/webhook`)
+        .set("Content-Type", "application/json")
+        .set("X-PATHAO-Signature", "pathao-test-webhook-secret")
+        .send({
+          event: "order.pickup-cancelled",
+          consignment_id: consignmentId,
+          merchant_order_id: order.reference,
+          timestamp: "2026-10-10T01:00:00Z",
+          store_id: 101,
+        })
+        .expect(202);
+    return { fixture, manage, provider, recordPickup, sendCancellation };
+  }
+
+  it("undoes an early Pathao handoff when a sync confirms the pickup was cancelled", async () => {
+    const { fixture, manage, provider, recordPickup, sendCancellation } =
+      await createEarlyPathaoHandoff();
+    await sendCancellation();
+    const inboxRow = and(
+      eq(pathaoWebhookInbox.eventName, "order.pickup-cancelled"),
+      eq(
+        pathaoWebhookInbox.merchantOrderId,
+        (await orderById(fixture.id))!.reference,
+      ),
+    );
+    const [linkedBooking] = await database.db
+      .select({ id: pathaoBooking.id })
+      .from(pathaoBooking)
+      .where(eq(pathaoBooking.orderId, fixture.id));
+    await database.db
+      .update(pathaoWebhookInbox)
+      .set({
+        bookingId: linkedBooking!.id,
+        processingState: "reconciliation_required",
+        lastErrorCode: "PATHAO_CANCELLATION_AFTER_DISPATCH_BLOCKED",
+      })
+      .where(inboxRow);
+
+    provider.state.infoStatus = "pickup-cancelled";
+    const synced = await manage("sync-status").expect(200);
+    expect(synced.body.status).toBe("cancelled");
+    const restored = await managedOrder(fixture.id);
+    expect(restored).toMatchObject({
+      status: "confirmed",
+      fulfillmentStatus: "awaiting_dispatch",
+      courierHandoff: null,
+      canEditItems: true,
+    });
+    expect(restored.availableStatusActions).toContain("cancelled");
+    expect(await stockFor(fixture.variantId)).toMatchObject({
+      quantityOnHand: 1,
+      quantityReserved: 1,
+    });
+    await app.get(PathaoService).processPendingWebhooks();
+    const [event] = await database.db
+      .select({ state: pathaoWebhookInbox.processingState })
+      .from(pathaoWebhookInbox)
+      .where(inboxRow);
+    expect(event?.state).toBe("verified");
+
+    provider.state.infoStatus = "pending";
+    const rebooked = await manage("book").expect(201);
+    await recordPickup(rebooked.body.consignmentId as string).expect(201);
+    expect(await stockFor(fixture.variantId)).toMatchObject({
+      quantityOnHand: 0,
+      quantityReserved: 0,
+    });
+  });
+
+  it("undoes an early Pathao handoff from the pickup-cancelled webhook", async () => {
+    const { fixture, provider, sendCancellation } =
+      await createEarlyPathaoHandoff();
+    provider.state.infoStatus = "pickup-cancelled";
+    await sendCancellation();
+    await app.get(PathaoService).processPendingWebhooks();
+
+    expect(await orderById(fixture.id)).toMatchObject({
+      fulfillmentStatus: "awaiting_dispatch",
+      deliveryProvider: null,
+      dispatchedAt: null,
+    });
+    expect(await stockFor(fixture.variantId)).toMatchObject({
+      quantityOnHand: 1,
+      quantityReserved: 1,
+    });
+  });
+
+  it("keeps a Pathao handoff locked after pickup or a recorded outcome", async () => {
+    const picked = await createEarlyPathaoHandoff();
+    picked.provider.state.infoStatus = "picked";
+    await picked.manage("sync-status").expect(200);
+    picked.provider.state.infoStatus = "pickup-cancelled";
+    const afterPickup = await picked.manage("sync-status").expect(409);
+    expect(afterPickup.body.errorCode).toBe(
+      "PATHAO_CANCELLATION_AFTER_PICKUP_BLOCKED",
+    );
+
+    const failed = await createEarlyPathaoHandoff();
+    await request(app.getHttpServer())
+      .post(
+        `${API_V1_BASE_PATH}/orders/manage/${failed.fixture.id}/fulfillment-outcome`,
+      )
+      .set("Origin", origin)
+      .set("Cookie", staff.cookie)
+      .send({ outcome: "delivery_failed", reason: "Customer unreachable" })
+      .expect(201);
+    failed.provider.state.infoStatus = "pickup-cancelled";
+    const afterOutcome = await failed.manage("sync-status").expect(409);
+    expect(afterOutcome.body.errorCode).toBe(
+      "PATHAO_CANCELLATION_AFTER_DISPATCH_BLOCKED",
+    );
+    for (const { fixture } of [picked, failed]) {
+      expect(await stockFor(fixture.variantId)).toMatchObject({
+        quantityOnHand: 0,
+        quantityReserved: 0,
+      });
+    }
   });
 
   it("keeps Order changes blocked when Pathao reports the parcel in transit", async () => {

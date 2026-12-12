@@ -82,6 +82,10 @@ export interface OrdersPathaoPort {
     transaction: AuditTransaction,
     orderId: string,
   ): Promise<boolean>;
+  undoPathaoHandoffWithinTransaction(
+    transaction: AuditTransaction,
+    orderId: string,
+  ): Promise<void>;
   getOrderReferences(
     orderIds: readonly string[],
   ): Promise<PathaoOrderReference[]>;

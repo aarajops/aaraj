@@ -820,7 +820,19 @@ function OrderDetailsSheetContent({
             )}
 
             <PathaoBookingPanel
-              onFulfillmentUpdated={onFulfillmentUpdated}
+              onFulfillmentUpdated={() => {
+                onFulfillmentUpdated();
+                void fetchManagedOrder(order.id)
+                  .then((updatedOrder) =>
+                    setDetails((current) =>
+                      current?.status === "success" &&
+                      current.orderId === updatedOrder.id
+                        ? { ...current, order: updatedOrder }
+                        : current,
+                    ),
+                  )
+                  .catch(() => undefined);
+              }}
               order={order}
             />
           </div>
