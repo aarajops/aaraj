@@ -70,17 +70,15 @@ export default async function Home({
       ? CatalogAudienceSchema.safeParse(query.audience)
       : null;
   const audience = audienceResult?.success ? audienceResult.data : "unisex";
-  const settingsPromise = getPublicStorefrontSettings();
+  const arrivalsQuery = CatalogPublishedProductListQuerySchema.parse({
+    limit: 10,
+    offset: 0,
+    sort: "newest",
+    audience,
+  });
   const [settings, newArrivals] = await Promise.all([
-    settingsPromise,
-    getPublishedProducts(
-      CatalogPublishedProductListQuerySchema.parse({
-        limit: 10,
-        offset: 0,
-        sort: "newest",
-        audience,
-      }),
-    ),
+    getPublicStorefrontSettings(),
+    getPublishedProducts(arrivalsQuery),
   ]);
   let publishedCategories = newArrivals?.filters.categories ?? null;
   if (
@@ -107,11 +105,7 @@ export default async function Home({
       <main className="bg-background px-5 py-14 text-foreground sm:py-20">
         <div className="container mx-auto">
           <HomepageCategorySection categories={homepageCategories} />
-          <NewArrivalsSection
-            audience={audience}
-            products={newArrivals?.products ?? []}
-            unavailable={newArrivals === null}
-          />
+          <NewArrivalsSection query={arrivalsQuery} page={newArrivals} />
         </div>
       </main>
       <HomepageSnowfall />

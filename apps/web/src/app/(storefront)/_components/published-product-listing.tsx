@@ -6,9 +6,8 @@ import {
   CatalogFilters,
   CatalogResultsToolbar,
 } from "@/features/catalog/catalog-filters";
-import { CollectionPagination } from "@/components/collection-pagination";
+import { productPageHref } from "@/features/catalog/published-products";
 import { CatalogProductGrid } from "./catalog-product-grid";
-import { ProductCard } from "@/features/catalog/product-card";
 import {
   getPublishedProducts,
   getStorefrontCategoryBySlug,
@@ -163,39 +162,25 @@ export async function PublishedProductListing({
             )}
           </>
         ) : (
-          <CatalogProductGrid toolbar={resultsToolbar}>
-            {page.products.map((product) => (
-              <li key={product.id}>
-                <ProductCard product={product} />
-              </li>
-            ))}
-          </CatalogProductGrid>
-        )}
-        {page && (
-          <CollectionPagination
-            label={listingTitle}
+          <CatalogProductGrid
+            toolbar={resultsToolbar}
             pathname={pathname}
             page={page}
-            itemCount={page.products.length}
-            itemName="products"
-            showCount={page.hasMore || page.offset > 0}
-            query={{
-              search: query.search,
-              audience: query.audience,
-              category: categorySlug ? undefined : query.category,
-              color: query.color,
-              size: query.size,
-              minPriceBdt:
-                query.minPriceBdt === undefined
-                  ? undefined
-                  : String(query.minPriceBdt),
-              maxPriceBdt:
-                query.maxPriceBdt === undefined
-                  ? undefined
-                  : String(query.maxPriceBdt),
-              sort: query.sort,
-            }}
+            query={query}
           />
+        )}
+        {page && page.offset > 0 && (
+          <Link
+            className={buttonVariants({ variant: "link" })}
+            href={productPageHref(
+              pathname,
+              query,
+              Math.max(0, page.offset - page.limit),
+            )}
+            rel="prev"
+          >
+            Previous
+          </Link>
         )}
       </CatalogFilters>
     </>

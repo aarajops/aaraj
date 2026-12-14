@@ -1,25 +1,34 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 import { PublishedProductListing } from "@/app/(storefront)/_components/published-product-listing";
-import type { CatalogPageSearchParams } from "@/features/catalog/catalog-queries";
+import {
+  catalogCanonical,
+  type CatalogPageSearchParams,
+} from "@/features/catalog/catalog-queries";
 import { getStorefrontMetadataDefaults } from "@/features/storefront/storefront-metadata";
-import { CatalogLoading } from "@/app/(storefront)/_components/catalog-loading";
 
-export async function generateMetadata(): Promise<Metadata> {
-  const { settings, image } = await getStorefrontMetadataDefaults();
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<CatalogPageSearchParams>;
+}): Promise<Metadata> {
+  const [{ settings, image }, query] = await Promise.all([
+    getStorefrontMetadataDefaults(),
+    searchParams,
+  ]);
+  const canonical = catalogCanonical("/shop/new", query);
   const title = `${settings.siteName} | New arrivals`;
   const description = `Discover the latest arrivals from ${settings.siteName}.`;
 
   return {
     title: { absolute: title },
     description,
-    alternates: { canonical: "/shop/new" },
+    alternates: { canonical },
     openGraph: {
       type: "website",
       siteName: settings.siteName,
       title,
       description,
-      url: "/shop/new",
+      url: canonical,
       images: [image],
     },
     twitter: {
@@ -37,13 +46,11 @@ export default function NewArrivals({
   searchParams: Promise<CatalogPageSearchParams>;
 }) {
   return (
-    <Suspense fallback={<CatalogLoading />}>
-      <PublishedProductListing
-        pathname="/shop/new"
-        searchParams={searchParams}
-        sort="newest"
-        title="New arrivals"
-      />
-    </Suspense>
+    <PublishedProductListing
+      pathname="/shop/new"
+      searchParams={searchParams}
+      sort="newest"
+      title="New arrivals"
+    />
   );
 }

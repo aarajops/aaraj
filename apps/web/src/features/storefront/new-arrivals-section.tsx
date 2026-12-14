@@ -1,10 +1,11 @@
 import Link from "next/link";
 import type {
   CatalogAudience,
-  CatalogPublishedProductListItem,
+  CatalogPublishedProductListQuery,
+  CatalogPublishedProductPage,
 } from "@aaraj/contracts";
 import { Heading } from "@/components/ui/heading";
-import { ProductCard } from "@/features/catalog/product-card";
+import { InfiniteProductGrid } from "@/features/catalog/infinite-product-grid";
 
 const audiences: { value: CatalogAudience; label: string }[] = [
   { value: "unisex", label: "Unisex" },
@@ -13,13 +14,11 @@ const audiences: { value: CatalogAudience; label: string }[] = [
 ];
 
 export function NewArrivalsSection({
-  audience,
-  products,
-  unavailable = false,
+  query,
+  page,
 }: {
-  audience: CatalogAudience;
-  products: CatalogPublishedProductListItem[];
-  unavailable?: boolean;
+  query: CatalogPublishedProductListQuery;
+  page: CatalogPublishedProductPage | null;
 }) {
   return (
     <section aria-labelledby="new-arrivals-title" className="py-10 sm:py-14">
@@ -40,7 +39,7 @@ export function NewArrivalsSection({
         className="mb-7 flex flex-wrap justify-center gap-2.5 sm:mb-8 sm:gap-4"
       >
         {audiences.map(({ value, label }) => {
-          const selected = value === audience;
+          const selected = value === query.audience;
           return (
             <Link
               aria-current={selected ? "page" : undefined}
@@ -60,23 +59,22 @@ export function NewArrivalsSection({
         })}
       </nav>
 
-      {products.length > 0 ? (
-        <ul
-          aria-label="New arrivals"
+      {page && page.products.length > 0 ? (
+        <InfiniteProductGrid
+          key={query.audience}
+          label="New arrivals"
+          headingLevel="h3"
+          pathname="/shop/new"
+          page={page}
+          query={query}
           className="grid grid-cols-2 gap-x-3 gap-y-6 sm:grid-cols-3 sm:gap-x-4 sm:gap-y-8 lg:grid-cols-4 xl:grid-cols-5"
-        >
-          {products.map((product) => (
-            <li className="min-w-0" key={product.id}>
-              <ProductCard headingLevel="h3" product={product} />
-            </li>
-          ))}
-        </ul>
+        />
       ) : (
         <p
           className="py-8 text-center text-sm text-muted-foreground"
           role="status"
         >
-          {unavailable
+          {!page
             ? "New arrivals are temporarily unavailable. Please try again shortly."
             : "No new arrivals are available for this audience yet."}
         </p>

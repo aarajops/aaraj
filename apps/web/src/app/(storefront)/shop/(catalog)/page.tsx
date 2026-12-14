@@ -1,30 +1,37 @@
 import type { Metadata } from "next";
 import { permanentRedirect } from "next/navigation";
-import { Suspense } from "react";
 import { CatalogCategorySlugSchema } from "@aaraj/contracts";
 import {
+  catalogCanonical,
   parsePublishedCatalogPageQuery,
   type CatalogPageSearchParams,
 } from "@/features/catalog/catalog-queries";
 import { PublishedProductListing } from "@/app/(storefront)/_components/published-product-listing";
-import { CatalogLoading } from "@/app/(storefront)/_components/catalog-loading";
 import { getStorefrontMetadataDefaults } from "@/features/storefront/storefront-metadata";
 
-export async function generateMetadata(): Promise<Metadata> {
-  const { settings, image } = await getStorefrontMetadataDefaults();
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<CatalogPageSearchParams>;
+}): Promise<Metadata> {
+  const [{ settings, image }, query] = await Promise.all([
+    getStorefrontMetadataDefaults(),
+    searchParams,
+  ]);
+  const canonical = catalogCanonical("/shop", query);
   const title = `${settings.siteName} | Products`;
   const description = `Explore products in the ${settings.siteName} catalog.`;
 
   return {
     title: { absolute: title },
     description,
-    alternates: { canonical: "/shop" },
+    alternates: { canonical },
     openGraph: {
       type: "website",
       siteName: settings.siteName,
       title,
       description,
-      url: "/shop",
+      url: canonical,
       images: [image],
     },
     twitter: {
@@ -59,12 +66,10 @@ export default async function Products({
   }
 
   return (
-    <Suspense fallback={<CatalogLoading />}>
-      <PublishedProductListing
-        pathname="/shop"
-        searchParams={searchParams}
-        title="Products"
-      />
-    </Suspense>
+    <PublishedProductListing
+      pathname="/shop"
+      searchParams={searchParams}
+      title="Products"
+    />
   );
 }

@@ -2,6 +2,12 @@
 
 import { useState, type ReactNode } from "react";
 import { Columns2, Columns3, Columns4 } from "lucide-react";
+import type {
+  CatalogPublishedProductListQuery,
+  CatalogPublishedProductPage,
+} from "@aaraj/contracts";
+import { InfiniteProductGrid } from "@/features/catalog/infinite-product-grid";
+import { productParams } from "@/features/catalog/published-products";
 import { Button } from "@/components/ui/button";
 
 const columnClasses = {
@@ -20,10 +26,14 @@ type ColumnCount = keyof typeof columnClasses;
 
 export function CatalogProductGrid({
   toolbar,
-  children,
+  page,
+  query,
+  pathname,
 }: {
   toolbar: ReactNode;
-  children: ReactNode;
+  page: CatalogPublishedProductPage;
+  query: CatalogPublishedProductListQuery;
+  pathname: string;
 }) {
   const [columns, setColumns] = useState<ColumnCount>(4);
 
@@ -51,11 +61,13 @@ export function CatalogProductGrid({
         </div>
         <div className="w-full min-w-0 lg:w-auto">{toolbar}</div>
       </div>
-      <ul
+      <InfiniteProductGrid
+        key={productParams(query).toString()}
+        page={page}
+        query={query}
+        pathname={pathname}
         className={`mt-5 grid gap-x-3 gap-y-8 sm:gap-x-4 lg:gap-x-5 ${columnClasses[columns]}`}
-      >
-        {children}
-      </ul>
+      />
     </>
   );
 }

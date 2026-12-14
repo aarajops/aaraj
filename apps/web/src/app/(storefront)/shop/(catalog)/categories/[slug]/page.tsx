@@ -1,17 +1,13 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
-import {
-  CatalogCategorySlugSchema,
-  DEFAULT_PUBLIC_CATALOG_PAGE_SIZE,
-} from "@aaraj/contracts";
+import { CatalogCategorySlugSchema } from "@aaraj/contracts";
 import { PublishedProductListing } from "@/app/(storefront)/_components/published-product-listing";
 import {
   getStorefrontCategoryBySlug,
+  catalogCanonical,
   parsePublishedCatalogPageQuery,
   type CatalogPageSearchParams,
 } from "@/features/catalog/catalog-queries";
-import { CatalogLoading } from "@/app/(storefront)/_components/catalog-loading";
 import {
   getStorefrontMetadataDefaults,
   getStorefrontShareImage,
@@ -43,7 +39,10 @@ export async function generateMetadata({
   const description = category
     ? `Browse ${category.name} products from ${defaults.settings.siteName}.`
     : defaults.description;
-  const canonical = getCategoryCanonical(parsedSlug.data, query);
+  const canonical = catalogCanonical(
+    `/shop/categories/${parsedSlug.data}`,
+    query,
+  );
   const image = category?.image
     ? {
         url: category.image.src,
@@ -107,35 +106,12 @@ export default async function StorefrontCategoryPage({
   const name = slug.replaceAll("-", " ");
 
   return (
-    <Suspense fallback={<CatalogLoading />}>
-      <PublishedProductListing
-        categorySlug={parsedSlug.data}
-        pathname={`/shop/categories/${parsedSlug.data}`}
-        resolvedCategory={category}
-        searchParams={searchParams}
-        title={name}
-      />
-    </Suspense>
+    <PublishedProductListing
+      categorySlug={parsedSlug.data}
+      pathname={`/shop/categories/${parsedSlug.data}`}
+      resolvedCategory={category}
+      searchParams={searchParams}
+      title={name}
+    />
   );
-}
-
-function getCategoryCanonical(
-  slug: string,
-  searchParams: CatalogPageSearchParams,
-): string {
-  const pathname = `/shop/categories/${slug}`;
-  const offset =
-    typeof searchParams.offset === "string" ? Number(searchParams.offset) : 0;
-  if (!Number.isSafeInteger(offset) || offset <= 0) return pathname;
-
-  const limit =
-    typeof searchParams.limit === "string"
-      ? Number(searchParams.limit)
-      : DEFAULT_PUBLIC_CATALOG_PAGE_SIZE;
-  const pagination = new URLSearchParams();
-  if (limit !== DEFAULT_PUBLIC_CATALOG_PAGE_SIZE) {
-    pagination.set("limit", String(limit));
-  }
-  pagination.set("offset", String(offset));
-  return `${pathname}?${pagination}`;
 }

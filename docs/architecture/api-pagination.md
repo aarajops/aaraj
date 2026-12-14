@@ -64,6 +64,26 @@ deployed consumer still depends on the former unversioned paths or array
 response. Migrate such consumers or define a bounded compatibility period;
 do not assume the route change is invisible to them.
 
+## Storefront product grids
+
+The homepage starts with 10 new arrivals. Shop, search, categories and New
+Arrivals default to 24 products. The first batch and the next page link are
+server-rendered. Each direct page has its own offset URL. Scrolling appends
+results in place without adding a history entry per batch. Back can restore
+the accumulated cards while Next.js retains that page. Reloading starts
+from the offset in the URL.
+
+The grid observes the load link with a 400 px bottom margin to start fetching
+before the last row leaves the screen. It requests once per intersection
+and uses the API's next offset, even if products moved between pages. The
+same link supports keyboard loading, retries and ordinary page navigation
+without JavaScript. Product links opt out of automatic route prefetching.
+
+- [Next.js guidance for large lists of links](https://nextjs.org/docs/app/guides/prefetching#preventing-too-many-prefetches)
+- [Next.js Link navigation](https://nextjs.org/docs/app/api-reference/components/link#onnavigate)
+- [Intersection Observer API](https://developer.mozilla.org/en-US/docs/Web/API/Intersection_Observer_API)
+- [Google Search guidance on incremental loading](https://developers.google.com/search/docs/specialty/ecommerce/pagination-and-incremental-page-loading)
+
 ## Frontend responsibilities
 
 - Keep the requested `limit` and continuation value in the URL when users

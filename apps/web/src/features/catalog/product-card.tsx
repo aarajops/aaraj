@@ -4,28 +4,10 @@ import { ImageOff } from "lucide-react";
 import type { CatalogPublishedProductListItem } from "@aaraj/contracts";
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
 import { ProductLinkStatus } from "@/features/catalog/product-link-status";
 import { ProductPrice } from "@/features/catalog/product-price";
 
 const PRODUCT_CARD_IMAGE_RATIO = "square";
-
-export function ProductCardSkeleton() {
-  return (
-    <article className="flex h-full flex-col">
-      <AspectRatio
-        className="overflow-hidden bg-muted/30"
-        ratio={PRODUCT_CARD_IMAGE_RATIO}
-      >
-        <Skeleton className="size-full rounded-none" />
-      </AspectRatio>
-      <div className="pt-4">
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="mt-1 h-4 w-1/3" />
-      </div>
-    </article>
-  );
-}
 
 export function ProductCard({
   product,
@@ -50,6 +32,7 @@ export function ProductCard({
         <Link
           aria-label={`View ${product.name}${product.inStock ? "" : ", sold out"}`}
           className="group/image block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          prefetch={false}
           href={href}
         >
           <AspectRatio
@@ -96,6 +79,7 @@ export function ProductCard({
       <div className="pt-4">
         <Link
           className="group/link rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          prefetch={false}
           href={href}
         >
           <Heading className="line-clamp-2 text-xs font-medium uppercase leading-5 tracking-wide text-foreground group-hover/link:text-primary">

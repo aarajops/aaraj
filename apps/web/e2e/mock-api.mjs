@@ -32,6 +32,7 @@ import {
 const host = process.env.HOST ?? "127.0.0.1";
 const port = Number(process.env.PORT ?? 3181);
 const products = [];
+let gridProducts = null;
 const productMedia = new Map();
 const publicStorefrontSettings = {
   siteName: "Aaraj",
@@ -691,6 +692,33 @@ function releaseApiResponse(path) {
 const server = createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", `http://${host}:${port}`);
   const method = request.method ?? "GET";
+  if (url.pathname === "/__e2e/product-grid") {
+    gridProducts =
+      method === "PUT"
+        ? Array.from({ length: 23 }, (_, index) => {
+            const product = { ...mediaFixtureProduct };
+            delete product.sizeGuide;
+            return {
+              ...product,
+              id: randomUUID(),
+              images: [],
+              name: `Grid Tee ${index + 1}`,
+              slug: `grid-tee-${index + 1}`,
+              category: categoryReference(tshirtCategory),
+              variants: [
+                {
+                  isActive: true,
+                  color: "Blue",
+                  sizeLabel: "M",
+                  price: { amountBdt: 500 },
+                },
+              ],
+            };
+          })
+        : null;
+    send(response, 200, { count: gridProducts?.length ?? 0 });
+    return;
+  }
   if (url.pathname === "/__e2e/response-gate" && method === "POST") {
     const body = await readBody(request);
     if (
@@ -1632,7 +1660,8 @@ const server = createServer(async (request, response) => {
   }
 
   if (url.pathname === "/api/v1/catalog/products/filters" && method === "GET") {
-    const publishedProducts = products.filter(({ isPublished }) => isPublished);
+    const publishedProducts =
+      gridProducts ?? products.filter(({ isPublished }) => isPublished);
     const purchasableVariants = publishedProducts.flatMap((product) =>
       product.variants.filter(
         ({ isActive, price }) => isActive && price !== null,
@@ -1779,7 +1808,7 @@ const server = createServer(async (request, response) => {
   if (url.pathname === "/api/v1/catalog/products" && method === "GET") {
     sendPublishedProductPage(
       response,
-      products.filter((product) => product.isPublished),
+      gridProducts ?? products.filter((product) => product.isPublished),
       url,
     );
     return;

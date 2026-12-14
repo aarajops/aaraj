@@ -1,9 +1,12 @@
 import "server-only";
 
+import { fetchPublishedProducts } from "./published-products";
+
 import { headers } from "next/headers";
 import { getApiInternalUrl } from "@/lib/api-internal-url.mjs";
 import {
   API_V1_BASE_PATH,
+  DEFAULT_PUBLIC_CATALOG_PAGE_SIZE,
   CatalogProductListQuerySchema,
   CatalogProductDetailSchema,
   CatalogManagedProductDetailSchema,
@@ -11,7 +14,6 @@ import {
   CatalogProductSlugSchema,
   CatalogProductPageSchema,
   CatalogPublishedProductListQuerySchema,
-  CatalogPublishedProductPageSchema,
   CatalogProductFilterOptionsSchema,
   CatalogCategoryListSchema,
   CatalogCategoryManagementListQuerySchema,
@@ -123,6 +125,20 @@ export function parsePublishedCatalogPageQuery(
   return result.success ? result.data : null;
 }
 
+export function catalogCanonical(
+  pathname: string,
+  searchParams: CatalogPageSearchParams,
+) {
+  const query = parsePublishedCatalogPageQuery(searchParams);
+  if (!query?.offset) return pathname;
+  const params = new URLSearchParams();
+  if (query.limit !== DEFAULT_PUBLIC_CATALOG_PAGE_SIZE) {
+    params.set("limit", String(query.limit));
+  }
+  params.set("offset", String(query.offset));
+  return `${pathname}?${params}`;
+}
+
 export function parseCatalogSizeGuidePageQuery(
   searchParams: CatalogPageSearchParams,
 ): CatalogSizeGuideListQuery {
@@ -178,36 +194,7 @@ function apiBaseUrl(): string {
 export async function getPublishedProducts(
   query: CatalogPublishedProductListQuery,
 ): Promise<CatalogPublishedProductPage | null> {
-  try {
-    const search = new URLSearchParams({
-      limit: String(query.limit),
-      offset: String(query.offset),
-    });
-    if (query.search) search.set("search", query.search);
-    if (query.sort) search.set("sort", query.sort);
-    if (query.audience) search.set("audience", query.audience);
-    if (query.category) search.set("category", query.category);
-    if (query.minPriceBdt !== undefined) {
-      search.set("minPriceBdt", String(query.minPriceBdt));
-    }
-    if (query.maxPriceBdt !== undefined) {
-      search.set("maxPriceBdt", String(query.maxPriceBdt));
-    }
-    for (const color of query.color ?? []) search.append("color", color);
-    for (const size of query.size ?? []) search.append("size", size);
-    const response = await fetch(
-      `${apiBaseUrl()}${API_V1_BASE_PATH}/catalog/products?${search}`,
-      { cache: "no-store" },
-    );
-    if (!response.ok) return null;
-
-    const result = CatalogPublishedProductPageSchema.safeParse(
-      await response.json(),
-    );
-    return result.success ? result.data : null;
-  } catch {
-    return null;
-  }
+  return fetchPublishedProducts(query, { origin: apiBaseUrl() });
 }
 
 export async function getPublishedProductFilterOptions(): Promise<CatalogProductFilterOptions | null> {

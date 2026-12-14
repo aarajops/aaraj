@@ -621,26 +621,14 @@ test("staff manages reusable size guides and apparel products safely", async ({
     /\/shop\/categories\/t-shirts\?limit=1&offset=0/,
   );
   const publicProductName = page.locator("main ul li h2");
-  await expect(publicProductName).toHaveCount(1);
-  const firstPageProduct = await publicProductName.textContent();
-  await page.getByRole("link", { name: "Next" }).click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.pathname === "/shop/categories/t-shirts" &&
-      url.searchParams.get("sort") === "updated-descending" &&
-      url.searchParams.get("limit") === "1" &&
-      url.searchParams.get("offset") === "1",
+  await expect(publicProductName).toHaveCount(2);
+  expect(await publicProductName.allTextContents()).toEqual(
+    expect.arrayContaining(["Aaraj E2E Tee", "Aaraj E2E T-shirt"]),
   );
+  await page.goto("/shop/categories/t-shirts?limit=1&offset=1");
   await expect(publicProductName).toHaveCount(1);
-  await expect(publicProductName).not.toHaveText(firstPageProduct ?? "");
   await page.getByRole("link", { name: "Previous" }).click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.pathname === "/shop/categories/t-shirts" &&
-      url.searchParams.get("sort") === "updated-descending" &&
-      url.searchParams.get("limit") === "1" &&
-      url.searchParams.get("offset") === null,
-  );
+  await expect(page).toHaveURL("/shop/categories/t-shirts?limit=1");
 
   await page.goto("/admin/catalog");
   await openProductEdit(page, "Aaraj E2E T-shirt");
@@ -765,6 +753,7 @@ test("staff manages reusable size guides and apparel products safely", async ({
     .getByRole("region", { name: "Product media" })
     .locator('img[src$="/preview"]');
   await expect(uploadedPreview).toBeVisible();
+  await uploadedPreview.scrollIntoViewIfNeeded();
   await expect
     .poll(() =>
       uploadedPreview.evaluate(
@@ -1147,4 +1136,157 @@ test("combo create form explains missing combo items instead of a raw count erro
   ).toBeVisible();
   await expect(page.getByText(/Too small/)).toHaveCount(0);
   await expect(page).toHaveURL(/\/admin\/catalog\/create$/);
+});
+
+test.describe("infinite product grids", () => {
+  test.use({ viewport: { width: 390, height: 680 }, reducedMotion: "reduce" });
+
+  function fixtureUrl(baseURL: string | undefined) {
+    const url = new URL("/__e2e/product-grid", baseURL);
+    url.port = String(Number(url.port) + 1);
+    return url.href;
+  }
+
+  test.beforeEach(async ({ request, baseURL }) => {
+    expect((await request.put(fixtureUrl(baseURL))).ok()).toBe(true);
+  });
+
+  test.afterEach(async ({ request, baseURL }) => {
+    await request.delete(fixtureUrl(baseURL));
+  });
+
+  test("appends filtered results once per page and stops at the end", async ({
+    page,
+  }) => {
+    const requests: URL[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === "/api/v1/catalog/products") requests.push(url);
+    });
+    await page.goto(
+      "/shop/categories/t-shirts?limit=12&search=Grid&color=Blue&color=Red&size=M&minPriceBdt=0&sort=price-ascending",
+    );
+    const cards = page.locator("main article h2");
+    await expect(cards).toHaveCount(12);
+    const first = await cards.first().textContent();
+    const more = page.getByRole("link", { name: "Load more products" });
+    await expect(more).toHaveAttribute("href", /offset=12/);
+    await more.scrollIntoViewIfNeeded();
+    await expect(cards).toHaveCount(23);
+    await expect(cards.first()).toHaveText(first!);
+    expect(new Set(await cards.allTextContents()).size).toBe(23);
+    await expect(more).toHaveCount(0);
+    expect(requests).toHaveLength(1);
+    const params = requests[0]!.searchParams;
+    expect(params.getAll("color")).toEqual(["Blue", "Red"]);
+    expect(Object.fromEntries(params)).toMatchObject({
+      category: "t-shirts",
+      search: "Grid",
+      size: "M",
+      minPriceBdt: "0",
+      sort: "price-ascending",
+      limit: "12",
+      offset: "12",
+    });
+  });
+
+  test("keeps cards on error, retries, and resets with the homepage audience", async ({
+    page,
+  }) => {
+    await page.route(
+      "**/api/v1/catalog/products?**",
+      (route) => route.fulfill({ status: 503 }),
+      { times: 1 },
+    );
+    await page.goto("/");
+    const cards = page
+      .getByRole("list", { name: "New arrivals" })
+      .getByRole("article");
+    await expect(cards).toHaveCount(10);
+    await page
+      .getByRole("link", { name: "Load more products" })
+      .scrollIntoViewIfNeeded();
+    const retry = page.getByRole("link", { name: "Try again" });
+    await expect(retry).toBeVisible();
+    await expect(cards).toHaveCount(10);
+    await retry.click();
+    await expect(cards).toHaveCount(20);
+    await page
+      .getByRole("link", { name: "Load more products" })
+      .scrollIntoViewIfNeeded();
+    await expect(cards).toHaveCount(23);
+    await page
+      .getByRole("navigation", { name: "Shop new arrivals by audience" })
+      .getByRole("link", { name: "Women" })
+      .click();
+    await expect(
+      page.getByText("No new arrivals are available for this audience yet."),
+    ).toBeVisible();
+    await expect(cards).toHaveCount(0);
+  });
+
+  test("keyboard loading keeps focus and Back restores the last card without refetching", async ({
+    page,
+  }) => {
+    let requests = 0;
+    await page.route("**/api/v1/catalog/products?**", async (route) => {
+      requests++;
+      const response = await route.fetch();
+      const json = await response.json();
+      // Reuse the mock server's product detail page for the last card.
+      json.products.at(-1).slug = "media-e2e-fixture";
+      await route.fulfill({ response, json });
+    });
+    await page.goto("/shop?limit=12");
+    const more = page.getByRole("link", { name: "Load more products" });
+    await more.focus();
+    await more.press("Enter");
+    const cards = page.locator("main article");
+    await expect(cards).toHaveCount(23);
+    await expect(cards.nth(12).getByRole("link")).toBeFocused();
+    const last = cards.last().getByRole("link");
+    await last.click();
+    await expect(page).toHaveURL(/shop\/products\/media-e2e-fixture/);
+    await page.goBack();
+    await expect(last).toBeInViewport();
+    expect(requests).toBe(1);
+  });
+
+  test("manual fallback skips a repeated product at the page boundary", async ({
+    page,
+  }) => {
+    await page.addInitScript(() =>
+      Reflect.deleteProperty(window, "IntersectionObserver"),
+    );
+    await page.route("**/api/v1/catalog/products?**", async (route) => {
+      const url = new URL(route.request().url());
+      // The last card of page one moved to the start of page two.
+      url.searchParams.set("offset", "11");
+      const response = await route.fetch({ url: url.href });
+      const json = await response.json();
+      await route.fulfill({ response, json: { ...json, offset: 12 } });
+    });
+    await page.goto("/shop?limit=12");
+    const more = page.getByRole("link", { name: "Load more products" });
+    await more.scrollIntoViewIfNeeded();
+    const cards = page.locator("main article h2");
+    await expect(cards).toHaveCount(12);
+    await more.click();
+    await expect(cards).toHaveCount(23);
+    expect(new Set(await cards.allTextContents()).size).toBe(23);
+  });
+
+  test("retains direct page links without JavaScript", async ({
+    browser,
+    baseURL,
+  }) => {
+    const page = await browser.newPage({ baseURL, javaScriptEnabled: false });
+    await page.goto("/shop/new?limit=10");
+    await expect(page.locator("main article")).toHaveCount(10);
+    await page.getByRole("link", { name: "Load more products" }).click();
+    await expect(page).toHaveURL(/offset=10/);
+    await page.getByRole("link", { name: "Previous" }).click();
+    await expect(page).toHaveURL("/shop/new?limit=10");
+    await page.close();
+  });
 });
